@@ -34,11 +34,44 @@ function positionAmongSameTag(el: Element): { index: number; count: number } {
   return { index: same.indexOf(el) + 1, count: same.length }
 }
 
-function segment(el: Element, alwaysNth: boolean): string {
-  const hint = attributeHint(el)
+function segment(el: Element, alwaysNth: boolean, name = attributeHint(el)): string {
   const { index, count } = positionAmongSameTag(el)
-  const nth = count > 1 && (alwaysNth || !hint) ? `:nth-of-type(${index})` : ''
-  return `${tagOf(el)}${hint}${nth}`
+  const nth = count > 1 && (alwaysNth || !name) ? `:nth-of-type(${index})` : ''
+  return `${tagOf(el)}${name}${nth}`
+}
+
+// Classes that read cleanly in a selector, without escapes; variants such as hover:… are left out
+const PLAIN_CLASS = /^-?[a-zA-Z_][a-zA-Z0-9_-]*$/
+
+/**
+ * The element's own class that the fewest elements of its kind share inside `root`, so a bare
+ * `button` becomes `button.bg-indigo-600`: still short, but it names this button and can be found
+ * in the source. Plain class names are preferred; ties go to the class written first.
+ */
+function distinctiveClass(el: Element, root: ParentNode): string {
+  const classes = Array.from(el.classList).filter(name => !name.includes(':'))
+  const candidates = classes.filter(name => PLAIN_CLASS.test(name))
+  let best = ''
+  let fewest = Infinity
+  for (const name of candidates.length ? candidates : classes) {
+    const selector = `.${cssEscape(name)}`
+    let shared: number
+    try {
+      shared = root.querySelectorAll(`${tagOf(el)}${selector}`).length
+    } catch {
+      continue
+    }
+    if (shared < fewest) {
+      best = selector
+      fewest = shared
+    }
+  }
+  return best
+}
+
+/** The element's own step: a naming attribute when it has one, otherwise its most telling class */
+function ownSegment(el: Element, root: ParentNode, alwaysNth: boolean): string {
+  return segment(el, alwaysNth, attributeHint(el) || distinctiveClass(el, root))
 }
 
 function findsOnly(root: ParentNode, selector: string, el: Element): boolean {
@@ -68,9 +101,11 @@ function withClasses(el: Element, alwaysNth: boolean): string {
 
 /**
  * The shortest selector, built from the element upwards, that matches only this element inside
- * `root`. A unique id wins; otherwise tag names with naming attributes, then :nth-of-type, and at
- * the top level the outermost element's first classes. If nothing shorter is unique, the chain is
- * anchored to the root with :scope.
+ * `root`. A unique id wins. The element itself is named by a naming attribute or, failing that,
+ * by its most telling class, so the selector never ends in a bare tag that only works because the
+ * root happens to hold one of them. Ancestors add tag names, naming attributes and :nth-of-type,
+ * and at the top level the outermost element's first classes. If nothing shorter is unique, the
+ * chain is anchored to the root with :scope.
  */
 export function uniqueSelector(el: Element, root: Element): string {
   const own = uniqueId(el, root)
@@ -81,7 +116,7 @@ export function uniqueSelector(el: Element, root: Element): string {
     let current: Element | null = el
     while (current && current !== root) {
       const anchor = current !== el ? uniqueId(current, root) : undefined
-      parts.unshift(anchor ?? segment(current, alwaysNth))
+      parts.unshift(anchor ?? (current === el ? ownSegment(el, root, alwaysNth) : segment(current, alwaysNth)))
       const selector = parts.join(' > ')
       if (findsOnly(root, selector, el)) return selector
       // A unique ancestor id that still does not single the element out: try numbering every level

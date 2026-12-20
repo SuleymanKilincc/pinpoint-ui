@@ -48,7 +48,7 @@ test('pin mode: clicks pin elements and never reach the app', () => {
   notes[0].dispatchEvent(new Event('input'))
   const prompt = overlay.prompt()
   assert.match(prompt, /^Edit 2 UI elements in this HTML/)
-  assert.match(prompt, /\[1\] <button> "Export"\nselector: button\b/)
+  assert.match(prompt, /\[1\] <button> "Export"\nselector: button\.cta\n/)
   assert.match(prompt, /change: Align it right/)
   assert.match(panelOf().querySelector('.stats')!.textContent!, /≈\d+ tokens · \d+% fewer than the page markup/)
 

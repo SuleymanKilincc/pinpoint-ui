@@ -217,9 +217,10 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     marks.replaceChildren(
       ...pins.map((pin, index) => {
         const mark = el(doc, 'div', 'mark', String(index + 1))
+        // Centred on the element's top-right corner, so the number never covers its text
         const rect = pin.el.getBoundingClientRect()
-        mark.style.left = `${rect.left}px`
-        mark.style.top = `${rect.top}px`
+        mark.style.left = `${Math.min(rect.right, view.innerWidth - 12)}px`
+        mark.style.top = `${Math.max(rect.top, 12)}px`
         return mark
       }),
     )

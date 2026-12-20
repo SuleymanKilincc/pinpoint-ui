@@ -42,6 +42,23 @@ test('naming attributes and ids make short selectors', () => {
   assert.equal(uniqueSelector(root.querySelector('form button')!, root), 'button[type="submit"]')
 })
 
+test('the element itself is named by a class, not by a bare tag', () => {
+  const root = mount(`<div class="p-6">
+    <h1 class="text-xl">Overview</h1>
+    <button class="rounded-lg bg-indigo-600 hover:bg-indigo-700">Export</button>
+    <ul><li class="row">One</li><li class="row active">Two</li><li>Three</li></ul>
+  </div>`)
+  // The only button: still named by its first class, so it can be found in the source
+  assert.equal(uniqueSelector(root.querySelector('button')!, root), 'button.rounded-lg')
+  // The class no other item shares wins over the one they all share
+  assert.equal(uniqueSelector(root.querySelector('li.active')!, root), 'li.active')
+  // No class at all: position among its siblings, as before
+  assert.equal(uniqueSelector(root.querySelectorAll('li')[2], root), 'li:nth-of-type(3)')
+  // Variant classes such as hover:… never name an element
+  const hoverOnly = mount('<p>a</p><p class="hover:underline">b</p>')
+  assert.doesNotMatch(uniqueSelector(hoverOnly.querySelectorAll('p')[1], hoverOnly), /hover/)
+})
+
 test('the DOM path reads from the root down', () => {
   const root = mount(CARD)
   const button = root.querySelector('.p-5 > button')!

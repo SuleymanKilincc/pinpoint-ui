@@ -47,7 +47,7 @@ Edit 1 UI element in this React + Tailwind CSS app. Each block says where the el
 
 [1] <button> "Export"
 source: src/Dashboard.tsx:122 (Dashboard)
-selector: div:nth-of-type(1) > button
+selector: button.rounded-lg
 path: div.flex.min-h-screen > main.flex-1.p-6 > div.mb-6.flex > button.rounded-lg.bg-indigo-600
 classes: rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700
 styles: display:inline-block; size:68×36; padding:8px 12px; color:#fff; bg:#4f46e5; font:14px/20px 500; text-align:center
@@ -56,7 +56,7 @@ change: Align it to the right edge and make it dark blue
 Change only these elements and keep everything else as it is. Prefer Tailwind utilities over inline styles. Reply with the edited markup or a minimal diff.
 ```
 
-That is 207 tokens. Pasting the 134-line component file with the same request is 1,677 tokens, and pasting the rendered page is 2,028. See [Measurements](#measurements) for how these were counted.
+That is 202 tokens. Pasting the 134-line component file with the same request is 1,677 tokens, and pasting the rendered page is 2,028. See [Measurements](#measurements) for how these were counted.
 
 ## Measurements
 
@@ -70,12 +70,12 @@ Counts are real tokens from the o200k_base tokenizer (via js-tiktoken):
 
 | Sample | File | Pinned prompt | Paste the file | Paste the page markup | Fewer than file | Fewer than markup |
 |---|---:|---:|---:|---:|---:|---:|
-| Dashboard, 1 pin | 134 lines | 217 | 1,677 | 2,028 | 87% | 89% |
+| Dashboard, 1 pin | 134 lines | 212 | 1,677 | 2,028 | 87% | 90% |
 | Sign-up form, 2 pins | 95 lines | 406 | 1,048 | 642 | 61% | 37% |
-| Pricing section, 1 pin | 109 lines | 231 | 1,179 | 2,236 | 80% | 90% |
-| Settings page, 1 pin | 172 lines | 253 | 2,015 | 1,704 | 87% | 85% |
+| Pricing section, 1 pin | 109 lines | 226 | 1,179 | 2,236 | 81% | 90% |
+| Settings page, 1 pin | 172 lines | 246 | 2,015 | 1,704 | 88% | 86% |
 
-Across all four: 1,107 tokens pinned, against 5,919 for pasting the files (81% fewer) and 6,610 for pasting the markup (83% fewer). The source line was found, with the exact line number, for all five pins. Every prompt and a cl100k_base comparison are in [bench/results.md](bench/results.md).
+Across all four: 1,090 tokens pinned, against 5,919 for pasting the files (82% fewer) and 6,610 for pasting the markup (84% fewer). The source line was found, with the exact line number, for all five pins. Every prompt and a cl100k_base comparison are in [bench/results.md](bench/results.md).
 
 What these numbers do and do not say:
 
@@ -137,10 +137,10 @@ git clone https://github.com/SuleymanKilincc/pinpoint-ui
 cd pinpoint-ui
 npm install
 npm run build   # dist/ (ES modules) and dist/pinpoint.global.js (script tag)
-npm pack        # pinpoint-ui-0.1.0.tgz, the same file npm would publish
+npm pack        # pinpoint-ui-0.1.1.tgz, the same file npm would publish
 
 cd ../your-app
-npm install --save-dev ../pinpoint-ui/pinpoint-ui-0.1.0.tgz
+npm install --save-dev ../pinpoint-ui/pinpoint-ui-0.1.1.tgz
 ```
 
 Node 22.6 or newer is needed to build and test; the package itself runs in any modern browser.
@@ -173,7 +173,7 @@ console.log(prompt, estimateTokens(prompt))
 | `mountOverlay(options)` | Adds the pin overlay to the page and returns a handle to toggle, read the prompt, clear or remove it. |
 | `snapshotPin(el, root, note, source?)` | Reads everything a prompt needs from a live element: tag, visible text, React source, selector, path, classes, computed styles. |
 | `buildPrompt(pins, language)` | One prompt for all pins, in English (`'en'`) or Turkish (`'tr'`). Empty string for no pins. |
-| `uniqueSelector(el, root)` | The shortest selector that matches only `el` inside `root`: a unique id, naming attributes (`name`, `aria-label`, `data-testid`…), `:nth-of-type`, and the outermost element's classes when needed. |
+| `uniqueSelector(el, root)` | The shortest selector that matches only `el` inside `root`: a unique id, or the element named by an attribute (`name`, `aria-label`, `data-testid`…) or its most telling class (`button.bg-indigo-600`, never a bare `button`), then ancestors with `:nth-of-type` and the outermost element's classes when needed. |
 | `domPath(el, root)` | A readable path such as `main.flex-1 > div.mb-6 > button.rounded-lg`, shortened with `…` past seven steps. |
 | `compactStyles(el)` / `formatStyles(entries)` | Computed styles without defaults: hex colours, shorthand margins and paddings, flex and grid only when they apply. |
 | `sanitizeMarkup(html)` | Cleans untrusted markup before it is shown: removes scripts, frames, `on*` handlers and `javascript:` links, and returns nodes ready to import. |
