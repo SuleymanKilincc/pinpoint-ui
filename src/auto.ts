@@ -20,6 +20,8 @@ if (typeof window !== 'undefined' && !window.pinpoint) {
     hotkey: data.hotkey || undefined,
     language: data.lang === 'tr' ? 'tr' : 'en',
     active: data.active === 'true',
+    // data-agent="off" hides the Send button; a URL points it at another pinpoint MCP server port
+    agent: data.agent === 'off' ? false : data.agent || undefined,
   })
 }
 

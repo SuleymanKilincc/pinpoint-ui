@@ -45,13 +45,15 @@
     "./dist/pinpoint.global.js"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild src/auto.ts --bundle --format=iife --minify --target=es2020 --legal-comments=none --outfile=dist/pinpoint.global.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json && esbuild src/auto.ts --bundle --format=iife --minify --target=es2020 --legal-comments=none --outfile=dist/pinpoint.global.js && npm run build:mcp",
+    "build:mcp": "tsc -p mcp/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p mcp/tsconfig.json --noEmit",
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "bench": "node --experimental-strip-types bench/run.ts",
     "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
     "esbuild": "^0.28.2",
     "js-tiktoken": "^1.0.21",
     "jsdom": "^26.1.0",

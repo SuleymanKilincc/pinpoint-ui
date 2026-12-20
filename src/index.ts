@@ -12,5 +12,5 @@ export { reactSource, reactSourceChain, appFrame, cleanPath, formatSource, isCom
 export type { SourceInfo, StackFrame } from './source.ts'
 export { resolveSource, resolveReactSource, originalPosition, loadSourceMap, clearSourceMaps, sameOriginFetch } from './sourcemap.ts'
 export type { FetchText, OriginalPosition } from './sourcemap.ts'
-export { mountOverlay, parseHotkey, matchesHotkey } from './overlay.ts'
+export { mountOverlay, parseHotkey, matchesHotkey, DEFAULT_AGENT } from './overlay.ts'
 export type { OverlayOptions, OverlayHandle } from './overlay.ts'

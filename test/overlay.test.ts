@@ -75,3 +75,39 @@ test('the panel switches to Turkish and the prompt follows', () => {
   assert.match(panelOf().querySelector('.stats')!.textContent!, /token · sayfa kodundan %\d+ az/)
   overlay.destroy()
 })
+
+test('Send hands the prompt to the pinpoint MCP server, and reports false when none is running', async () => {
+  const { PinStore } = await import('../mcp/src/store.ts')
+  const { createPinServer, listen } = await import('../mcp/src/http.ts')
+  const store = new PinStore()
+  const server = createPinServer({ store })
+  const port = await listen(server, 0)
+  const root = mount('<button class="cta">Pay</button>')
+  const sent: string[] = []
+  const overlay = mountOverlay({ root, reactSource: false, active: true, agent: `http://127.0.0.1:${port}/`, onSend: prompt => sent.push(prompt) })
+  try {
+    click(root.querySelector('button')!)
+    const sendButton = panelOf().querySelector<HTMLButtonElement>('button.send')!
+    assert.equal(sendButton.textContent, 'Send')
+    assert.equal(await overlay.send(), true)
+    const [batch] = await store.take()
+    assert.equal(batch.prompt, overlay.prompt())
+    assert.equal(batch.url, 'http://localhost:5173/')
+    assert.equal(batch.count, 1)
+    assert.deepEqual(sent, [overlay.prompt()])
+  } finally {
+    overlay.destroy()
+    server.close()
+  }
+
+  const offline = mountOverlay({ root, reactSource: false, active: true, agent: `http://127.0.0.1:${port}` })
+  click(root.querySelector('button')!)
+  assert.equal(await offline.send(), false)
+  offline.destroy()
+
+  const hidden = mountOverlay({ root, reactSource: false, active: true, agent: false })
+  click(root.querySelector('button')!)
+  assert.equal(panelOf().querySelector('button.send'), null)
+  assert.equal(await hidden.send(), false)
+  hidden.destroy()
+})
