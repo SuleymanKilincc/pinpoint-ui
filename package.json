@@ -1,0 +1,36 @@
+{
+  "name": "pinpoint-ui",
+  "version": "0.1.0",
+  "description": "Click any UI element and get a structured, token-efficient prompt for AI coding agents: exact CSS selector, DOM path, computed styles and your note.",
+  "license": "MIT",
+  "author": "Süleyman Kılınç",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SuleymanKilincc/pinpoint-ui.git"
+  },
+  "keywords": ["ai", "prompt", "claude-code", "cursor", "css-selector", "dom", "tailwind", "devtools"],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}
