@@ -2,7 +2,7 @@
 
 Click any UI element and get a structured, token-efficient prompt for an AI coding agent (Claude Code, Cursor). Instead of pasting a whole page and describing which button you mean, you pin the element and write what should change; pinpoint-ui adds its exact CSS selector, DOM path, classes and current computed styles.
 
-Zero dependencies, no framework, about 400 lines of TypeScript. It runs in the browser on plain DOM elements.
+Zero dependencies, no framework, under 400 lines of TypeScript. It runs in the browser on plain DOM elements.
 
 ## Example
 
