@@ -8,6 +8,10 @@
     "type": "git",
     "url": "git+https://github.com/SuleymanKilincc/pinpoint-ui.git"
   },
+  "homepage": "https://github.com/SuleymanKilincc/pinpoint-ui#readme",
+  "bugs": {
+    "url": "https://github.com/SuleymanKilincc/pinpoint-ui/issues"
+  },
   "keywords": [
     "ai",
     "prompt",
@@ -33,7 +37,8 @@
     "./pinpoint.global.js": "./dist/pinpoint.global.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "sideEffects": [
     "./dist/auto.js",
@@ -53,8 +58,5 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^5.9.3"
-  },
-  "engines": {
-    "node": ">=22.6"
   }
 }

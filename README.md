@@ -4,6 +4,40 @@ Click any UI element and get a structured, token-efficient prompt for an AI codi
 
 Zero runtime dependencies, no framework, plain DOM code. It works as a library, or as an overlay you drop into your own app on localhost.
 
+![Pinning the Export button of a dashboard and getting a 242-token prompt with its selector, path and styles](docs/demo.png)
+
+*The live demo on the author's site: one pin, one note, and the prompt is 81% shorter than pasting the page markup.*
+
+## Quick start
+
+pinpoint-ui is not on npm yet (see [Install](#install)). Once it is:
+
+```bash
+npm install --save-dev pinpoint-ui
+```
+
+Then load the overlay only in development:
+
+```ts
+// Vite
+if (import.meta.env.DEV) import('pinpoint-ui/auto')
+
+// Next.js, in a client component
+if (process.env.NODE_ENV === 'development') import('pinpoint-ui/auto')
+```
+
+Run your app, press **Alt+Shift+P**, click what you want changed, write a note under each pin and copy the prompt into Claude Code or Cursor.
+
+## Status
+
+Version 0.1.0, early. What is and isn't proven yet:
+
+- **Tested:** 19 tests on jsdom, including a real React 19 render with source maps; the core runs live on the author's site.
+- **Not tested yet:** the overlay in a real browser against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes.
+- **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
+
+Bug reports with the framework, browser and the prompt you got are the most useful thing right now.
+
 ## Example
 
 Pinning the "Export" button of a React dashboard (the benchmark's Dashboard sample, served from `src/`) in a browser and writing "Align it to the right edge and make it dark blue" gives a prompt like this (the benchmark runs in jsdom, which reads sizes as 0×0 and lengths in rem):
@@ -96,13 +130,27 @@ Tested with React 19.3 in jsdom (esbuild dev build with source maps, including a
 
 ## Install
 
-Not on npm yet. From a clone:
+Not on npm yet. To use it today, build it from a clone and install the packed file in your app:
 
 ```bash
+git clone https://github.com/SuleymanKilincc/pinpoint-ui
+cd pinpoint-ui
 npm install
 npm run build   # dist/ (ES modules) and dist/pinpoint.global.js (script tag)
-npm test        # node:test + jsdom + React 19
-npm run bench   # token measurements, writes bench/results.md
+npm pack        # pinpoint-ui-0.1.0.tgz, the same file npm would publish
+
+cd ../your-app
+npm install --save-dev ../pinpoint-ui/pinpoint-ui-0.1.0.tgz
+```
+
+Node 22.6 or newer is needed to build and test; the package itself runs in any modern browser.
+
+## Development
+
+```bash
+npm test           # node:test + jsdom + React 19
+npm run typecheck
+npm run bench      # token measurements, writes bench/results.md
 ```
 
 ## Use
@@ -140,11 +188,13 @@ console.log(prompt, estimateTokens(prompt))
 
 ## Roadmap
 
-- Testing the overlay against real Vite and Next.js dev servers in a browser.
-- Vue and Svelte component names.
-- Publishing to npm.
+Next up: real-world testing in Vite and Next.js, an MCP server that sends pins straight to Claude Code, element screenshots, Vue and Svelte source lines, and a demo video. Details and reasons are in [ROADMAP.md](ROADMAP.md).
 
 A live demo runs on the author's site at `/tools`.
+
+## Contributing
+
+Issues and pull requests are welcome. Please run `npm test` and `npm run typecheck` before opening a PR, and keep the package free of runtime dependencies.
 
 ## License
 
