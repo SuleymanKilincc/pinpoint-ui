@@ -155,3 +155,9 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Test and benchmark build output
+test/.out/
+bench/.out/
+# Fixture packages are part of the tests
+!test/fixtures/node_modules/

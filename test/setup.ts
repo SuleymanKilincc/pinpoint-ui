@@ -2,9 +2,9 @@
 // selectors, paths, sanitizing and the prompt's shape do not depend on layout.
 import { JSDOM } from 'jsdom'
 
-const dom = new JSDOM('<!doctype html><html><body></body></html>')
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:5173/' })
 const scope = globalThis as Record<string, unknown>
-for (const name of ['window', 'document', 'DOMParser', 'Element', 'Node']) {
+for (const name of ['window', 'document', 'DOMParser', 'Element', 'Node', 'HTMLElement', 'Event', 'MouseEvent', 'KeyboardEvent']) {
   scope[name] = (dom.window as unknown as Record<string, unknown>)[name]
 }
 

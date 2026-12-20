@@ -1,27 +1,98 @@
 # pinpoint-ui
 
-Click any UI element and get a structured, token-efficient prompt for an AI coding agent (Claude Code, Cursor). Instead of pasting a whole page and describing which button you mean, you pin the element and write what should change; pinpoint-ui adds its exact CSS selector, DOM path, classes and current computed styles.
+Click any UI element and get a structured, token-efficient prompt for an AI coding agent (Claude Code, Cursor). Instead of pasting a whole file and describing which button you mean, you pin the element and write what should change; pinpoint-ui adds its exact CSS selector, DOM path, classes, current computed styles and, in a React dev build, the component and the source line that rendered it.
 
-Zero dependencies, no framework, under 400 lines of TypeScript. It runs in the browser on plain DOM elements.
+Zero runtime dependencies, no framework, plain DOM code. It works as a library, or as an overlay you drop into your own app on localhost.
 
 ## Example
 
-Pinning the "Export" button of a dashboard and writing "Align it right and make it dark blue" gives:
+Pinning the "Export" button of a React dashboard (the benchmark's Dashboard sample, served from `src/`) in a browser and writing "Align it to the right edge and make it dark blue" gives a prompt like this (the benchmark runs in jsdom, which reads sizes as 0×0 and lengths in rem):
 
 ```text
-Edit 1 UI element in this HTML + Tailwind CSS page. Each block says where the element is and how it looks now.
+Edit 1 UI element in this React + Tailwind CSS app. Each block says where the element is and how it looks now.
 
 [1] <button> "Export"
-selector: button
-path: div.flex.min-h-[420px] > main.flex-1.p-6 > div.mb-6.flex > button.rounded-lg.bg-indigo-600
+source: src/Dashboard.tsx:122 (Dashboard)
+selector: div:nth-of-type(1) > button
+path: div.flex.min-h-screen > main.flex-1.p-6 > div.mb-6.flex > button.rounded-lg.bg-indigo-600
 classes: rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700
-styles: display:block; size:68×36; padding:8px 12px; color:#fff; bg:#4f46e5; font:14px/20px 500; text-align:center; radius:8px
-change: Align it right and make it dark blue
+styles: display:inline-block; size:68×36; padding:8px 12px; color:#fff; bg:#4f46e5; font:14px/20px 500; text-align:center
+change: Align it to the right edge and make it dark blue
 
 Change only these elements and keep everything else as it is. Prefer Tailwind utilities over inline styles. Reply with the edited markup or a minimal diff.
 ```
 
-That is about 280 tokens, against about 1,280 for pasting the dashboard's whole markup with the same note: 78% fewer. On a small sign-up form the saving was 54%. Both figures come from the package's own estimate (`estimateTokens`), not a real tokenizer.
+That is 207 tokens. Pasting the 134-line component file with the same request is 1,677 tokens, and pasting the rendered page is 2,028. See [Measurements](#measurements) for how these were counted.
+
+## Measurements
+
+`npm run bench` renders four realistic React + Tailwind pages ([bench/samples](bench/samples)) with React 19, pins elements through the same code the overlay uses, and compares three ways of asking for the same change:
+
+- **Pinned prompt:** what pinpoint-ui copies.
+- **Paste the file:** the component's whole source file, plus a sentence naming the element and the change.
+- **Paste the page markup:** the rendered HTML, plus the same sentence.
+
+Counts are real tokens from the o200k_base tokenizer (via js-tiktoken):
+
+| Sample | File | Pinned prompt | Paste the file | Paste the page markup | Fewer than file | Fewer than markup |
+|---|---:|---:|---:|---:|---:|---:|
+| Dashboard, 1 pin | 134 lines | 217 | 1,677 | 2,028 | 87% | 89% |
+| Sign-up form, 2 pins | 95 lines | 406 | 1,048 | 642 | 61% | 37% |
+| Pricing section, 1 pin | 109 lines | 231 | 1,179 | 2,236 | 80% | 90% |
+| Settings page, 1 pin | 172 lines | 253 | 2,015 | 1,704 | 87% | 85% |
+
+Across all four: 1,107 tokens pinned, against 5,919 for pasting the files (81% fewer) and 6,610 for pasting the markup (83% fewer). The source line was found, with the exact line number, for all five pins. Every prompt and a cl100k_base comparison are in [bench/results.md](bench/results.md).
+
+What these numbers do and do not say:
+
+- **Claude's tokenizer is not public**, so these are OpenAI tokenizers. cl100k_base gives counts within 4% of o200k_base here; Claude will count differently, but the three prompts are compared with the same tokenizer, so the ratios are what matter.
+- **The samples are written for the benchmark**, not taken from real projects. The saving grows with file size and shrinks with the number of pins: the small sign-up form with two pins saves the least.
+- **jsdom has no layout**, so in the benchmark sizes read as 0×0 and lengths stay in rem. A real browser writes `size:68×36` and pixels, which costs a few tokens more per pin.
+- **An agent that can open files** (Claude Code, Cursor) would not need the file pasted. There the gain is the `source:` line: the agent goes straight to the right file and line instead of searching for "the Export button".
+- `estimateTokens`, the package's built-in estimate, reads 13–41% high against both tokenizers, so the overlay's own numbers are on the cautious side.
+
+## Overlay
+
+Press **Alt+Shift+P** (⌥⇧P on a Mac) in your running app, click the elements you mean, write a note under each, and copy the prompt. Pinning clicks never reach your app. Click a pinned element again to unpin it; Esc leaves pin mode. The panel shows the prompt's token count and the saving against pasting the page.
+
+The overlay sits in its own shadow root, so your CSS does not touch it and it never shows up in your markup or selectors. The script-tag build is 21 KB minified, 9 KB gzipped.
+
+**Script tag** (any framework, or none):
+
+```html
+<script src="node_modules/pinpoint-ui/dist/pinpoint.global.js" data-lang="en" data-hotkey="Alt+Shift+P"></script>
+```
+
+**Dev-only import** (Vite, Next.js client code, anything with dynamic import):
+
+```ts
+if (import.meta.env.DEV) import('pinpoint-ui/auto')          // Vite
+if (process.env.NODE_ENV === 'development') import('pinpoint-ui/auto')  // Next.js, in a client component
+```
+
+**With options:**
+
+```ts
+import { mountOverlay } from 'pinpoint-ui'
+
+const overlay = mountOverlay({
+  hotkey: 'Alt+Shift+P',     // letters match the physical key
+  language: 'tr',            // 'en' or 'tr'
+  root: document.querySelector('#app')!,
+  onCopy: prompt => console.log(prompt),
+})
+overlay.toggle()             // also: setActive, prompt(), pinCount(), clear(), destroy()
+```
+
+## React component and source line
+
+In a React development build, every pin gets a `source:` line: the file and line where the JSX for that element was written, and the component that wrote it. An element rendered by a library (an `<a>` from a `<Link>`) points at the line in your code where you used the library.
+
+- **React 16–18:** read from the `_debugSource` the JSX dev transform adds. Paths are absolute, as the transform writes them.
+- **React 19:** React no longer keeps `_debugSource`, so pinpoint-ui reads the stack React records for each element and maps it back through the dev server's source map, read with `fetch` from the same origin only. Nothing is fetched from anywhere else.
+- **Fallback:** if there is no source map, or the only location is a bundle chunk, the prompt says `component: Name` without a file. Production builds and non-React pages get no source line at all.
+
+Tested with React 19.3 in jsdom (esbuild dev build with source maps, including a library component). Not yet tested in a real browser against Vite's or Next.js's dev server, where file names and source maps may differ.
 
 ## Install
 
@@ -29,8 +100,9 @@ Not on npm yet. From a clone:
 
 ```bash
 npm install
-npm run build   # dist/
-npm test        # node:test + jsdom
+npm run build   # dist/ (ES modules) and dist/pinpoint.global.js (script tag)
+npm test        # node:test + jsdom + React 19
+npm run bench   # token measurements, writes bench/results.md
 ```
 
 ## Use
@@ -50,13 +122,16 @@ console.log(prompt, estimateTokens(prompt))
 
 | Function | What it does |
 |---|---|
-| `snapshotPin(el, root, note)` | Reads everything a prompt needs from a live element: tag, visible text, selector, path, classes, computed styles. |
+| `mountOverlay(options)` | Adds the pin overlay to the page and returns a handle to toggle, read the prompt, clear or remove it. |
+| `snapshotPin(el, root, note, source?)` | Reads everything a prompt needs from a live element: tag, visible text, React source, selector, path, classes, computed styles. |
 | `buildPrompt(pins, language)` | One prompt for all pins, in English (`'en'`) or Turkish (`'tr'`). Empty string for no pins. |
 | `uniqueSelector(el, root)` | The shortest selector that matches only `el` inside `root`: a unique id, naming attributes (`name`, `aria-label`, `data-testid`…), `:nth-of-type`, and the outermost element's classes when needed. |
 | `domPath(el, root)` | A readable path such as `main.flex-1 > div.mb-6 > button.rounded-lg`, shortened with `…` past seven steps. |
 | `compactStyles(el)` / `formatStyles(entries)` | Computed styles without defaults: hex colours, shorthand margins and paddings, flex and grid only when they apply. |
 | `sanitizeMarkup(html)` | Cleans untrusted markup before it is shown: removes scripts, frames, `on*` handlers and `javascript:` links, and returns nodes ready to import. |
-| `estimateTokens(text)` / `savingsPercent(prompt, baseline)` | A rough token count with no tokenizer download, and the saving against a baseline. |
+| `reactSource(el)` | Component name and source line from React's dev fields, without fetching anything. |
+| `resolveReactSource(el, fetchText?)` | The same, mapped through source maps; for React 19 dev servers. |
+| `estimateTokens(text)` / `savingsPercent(prompt, baseline)` | A rough token count with no tokenizer download (it reads high, see Measurements), and the saving against a baseline. |
 
 ## Tips
 
@@ -65,7 +140,8 @@ console.log(prompt, estimateTokens(prompt))
 
 ## Roadmap
 
-- A drop-in overlay (`<script>` and React) that adds pin mode to any running app.
+- Testing the overlay against real Vite and Next.js dev servers in a browser.
+- Vue and Svelte component names.
 - Publishing to npm.
 
 A live demo runs on the author's site at `/tools`.

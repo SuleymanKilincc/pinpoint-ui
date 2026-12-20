@@ -8,7 +8,16 @@
     "type": "git",
     "url": "git+https://github.com/SuleymanKilincc/pinpoint-ui.git"
   },
-  "keywords": ["ai", "prompt", "claude-code", "cursor", "css-selector", "dom", "tailwind", "devtools"],
+  "keywords": [
+    "ai",
+    "prompt",
+    "claude-code",
+    "cursor",
+    "css-selector",
+    "dom",
+    "tailwind",
+    "devtools"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -16,18 +25,33 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./auto": {
+      "types": "./dist/auto.d.ts",
+      "import": "./dist/auto.js"
+    },
+    "./pinpoint.global.js": "./dist/pinpoint.global.js"
   },
-  "files": ["dist"],
-  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "./dist/auto.js",
+    "./dist/pinpoint.global.js"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && esbuild src/auto.ts --bundle --format=iife --minify --target=es2020 --legal-comments=none --outfile=dist/pinpoint.global.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --experimental-strip-types --test test/*.test.ts",
+    "bench": "node --experimental-strip-types bench/run.ts",
     "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
+    "js-tiktoken": "^1.0.21",
     "jsdom": "^26.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5.9.3"
   },
   "engines": {
