@@ -22,7 +22,16 @@ export interface OverlayOptions {
   fetchText?: FetchText
   /** Called with the prompt after it was copied */
   onCopy?: (prompt: string) => void
+  /**
+   * Where the Send button posts pins: the pinpoint MCP server (pinpoint-ui-mcp), which hands them
+   * to Claude Code. Default: http://127.0.0.1:7337. false hides the button.
+   */
+  agent?: string | false
+  /** Called with the prompt after the agent's server took it */
+  onSend?: (prompt: string) => void
 }
+
+export const DEFAULT_AGENT = 'http://127.0.0.1:7337'
 
 export interface OverlayHandle {
   readonly active: boolean
@@ -30,6 +39,8 @@ export interface OverlayHandle {
   toggle(): void
   /** The prompt for the current pins, read from the live page now */
   prompt(): string
+  /** Sends the prompt to the agent's server. Resolves false when nothing took it (server not running). */
+  send(): Promise<boolean>
   pinCount(): number
   clear(): void
   destroy(): void
@@ -111,6 +122,11 @@ const TEXT = {
     placeholder: 'What should change?',
     copy: 'Copy prompt',
     copied: 'Copied',
+    send: 'Send',
+    sent: 'Sent',
+    notSent: 'Not sent · copied',
+    sendTitle: (url: string) => `Send to your agent through the pinpoint MCP server (${url})`,
+    notSentTitle: (url: string) => `No pinpoint MCP server answered at ${url}, so the prompt was copied instead`,
     clear: 'Clear',
     remove: 'Remove pin',
     close: 'Close',
@@ -127,6 +143,11 @@ const TEXT = {
     placeholder: 'Ne değişmeli?',
     copy: 'Promptu kopyala',
     copied: 'Kopyalandı',
+    send: 'Gönder',
+    sent: 'Gönderildi',
+    notSent: 'Gönderilemedi · kopyalandı',
+    sendTitle: (url: string) => `pinpoint MCP sunucusu üzerinden ajana gönder (${url})`,
+    notSentTitle: (url: string) => `${url} adresinde pinpoint MCP sunucusu yanıt vermedi, prompt kopyalandı`,
     clear: 'Temizle',
     remove: 'İşareti kaldır',
     close: 'Kapat',
@@ -167,6 +188,7 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
   const hotkeyText = options.hotkey ?? 'Alt+Shift+P'
   const hotkey = parseHotkey(hotkeyText)
   const fetchText = options.fetchText ?? sameOriginFetch()
+  const agent = options.agent === false ? undefined : (options.agent ?? DEFAULT_AGENT).replace(/\/+$/, '')
   let language: PromptLanguage = options.language ?? 'en'
   let active = false
   let panelOpen = false
@@ -240,6 +262,29 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
   // ---- panel ---------------------------------------------------------------------------
 
   let copyLabelTimer: ReturnType<typeof setTimeout> | undefined
+  let sendLabelTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** Posts the prompt to the pinpoint MCP server. Never throws: false means it was not taken. */
+  async function sendPrompt(prompt: string): Promise<boolean> {
+    const post = typeof view.fetch === 'function' ? view.fetch.bind(view) : globalThis.fetch
+    if (!agent || !post) return false
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), 3000)
+    try {
+      const res = await post(`${agent}/pins`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt, url: view.location?.href ?? '', title: doc.title, count: pins.length, language }),
+        signal: abort.signal,
+      })
+      if (res.ok) options.onSend?.(prompt)
+      return res.ok
+    } catch {
+      return false
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   // The line under each pin that shows its source, updated in place when a source map resolves
   const whereLines = new Map<Pin, HTMLElement>()
   const stats = el(doc, 'div', 'stats')
@@ -326,9 +371,33 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
         options.onCopy?.(prompt)
       }
     })
+    actions.append(copy)
+    if (agent) {
+      const sendButton = el(doc, 'button', 'send', words.send)
+      sendButton.title = words.sendTitle(agent)
+      sendButton.disabled = pins.length === 0
+      sendButton.addEventListener('click', async () => {
+        const prompt = promptNow()
+        if (!prompt) return
+        sendButton.disabled = true
+        const sent = await sendPrompt(prompt)
+        // Nothing took it: copy instead, so the pins are never lost
+        const copied = !sent && (await copyText(doc, prompt, shadow))
+        if (copied) options.onCopy?.(prompt)
+        sendButton.disabled = false
+        sendButton.textContent = sent ? words.sent : copied ? words.notSent : words.send
+        sendButton.title = sent || !copied ? words.sendTitle(agent) : words.notSentTitle(agent)
+        clearTimeout(sendLabelTimer)
+        sendLabelTimer = setTimeout(() => {
+          sendButton.textContent = words.send
+          sendButton.title = words.sendTitle(agent)
+        }, sent ? 1500 : 4000)
+      })
+      actions.append(sendButton)
+    }
     const clearButton = el(doc, 'button', undefined, words.clear)
     clearButton.addEventListener('click', () => clear())
-    actions.append(copy, clearButton)
+    actions.append(clearButton)
     foot.append(stats, actions)
 
     panel.replaceChildren(head, list, foot)
@@ -436,6 +505,10 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     setActive,
     toggle: () => setActive(!active),
     prompt: promptNow,
+    send: () => {
+      const prompt = promptNow()
+      return prompt ? sendPrompt(prompt) : Promise.resolve(false)
+    },
     pinCount: () => pins.length,
     clear,
     destroy() {
@@ -448,6 +521,8 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
       view.removeEventListener('resize', onScroll)
       if (typeof frame === 'number' && typeof view.cancelAnimationFrame === 'function') view.cancelAnimationFrame(frame)
       else if (frame) clearTimeout(frame)
+      clearTimeout(copyLabelTimer)
+      clearTimeout(sendLabelTimer)
       host.remove()
     },
   }

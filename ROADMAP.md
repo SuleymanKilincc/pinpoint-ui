@@ -5,7 +5,7 @@ In order of priority. Each item says why it comes where it does.
 1. **Real-world use in a Next.js site and a Vite project.**
    Why: the overlay has only run in tests so far. A week of daily use on real dev servers will show the bugs and the annoyances no test finds, especially in the `source:` line.
 
-2. **An MCP server that sends pins straight to Claude Code.**
+2. **An MCP server that sends pins straight to Claude Code.** *In progress:* `mcp/` and the overlay's Send button are built and tested in Node and jsdom; not yet tried from a real browser with a real Claude Code session.
    Why: copy and paste is the slowest step left. With an MCP server the agent can ask "what did the user pin?" and get the prompt directly. No similar tool does this, so it is the clearest difference.
 
 3. **Element screenshots in the prompt.**

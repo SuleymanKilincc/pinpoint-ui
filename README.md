@@ -26,14 +26,14 @@ if (import.meta.env.DEV) import('pinpoint-ui/auto')
 if (process.env.NODE_ENV === 'development') import('pinpoint-ui/auto')
 ```
 
-Run your app, press **Alt+Shift+P**, click what you want changed, write a note under each pin and copy the prompt into Claude Code or Cursor.
+Run your app, press **Alt+Shift+P**, click what you want changed, write a note under each pin and copy the prompt into Claude Code or Cursor. With the [MCP server](#send-to-claude-code-mcp) running, press **Send** instead and Claude Code reads the pins itself, no copy and paste.
 
 ## Status
 
 Version 0.1.0, early. What is and isn't proven yet:
 
-- **Tested:** 19 tests on jsdom, including a real React 19 render with source maps; the core runs live on the author's site.
-- **Not tested yet:** the overlay in a real browser against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes.
+- **Tested:** 30 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
+- **Not tested yet:** the overlay in a real browser against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button has not been tried from a real browser yet either.
 - **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
 
 Bug reports with the framework, browser and the prompt you got are the most useful thing right now.
@@ -89,7 +89,7 @@ What these numbers do and do not say:
 
 Press **Alt+Shift+P** (⌥⇧P on a Mac) in your running app, click the elements you mean, write a note under each, and copy the prompt. Pinning clicks never reach your app. Click a pinned element again to unpin it; Esc leaves pin mode. The panel shows the prompt's token count and the saving against pasting the page.
 
-The overlay sits in its own shadow root, so your CSS does not touch it and it never shows up in your markup or selectors. The script-tag build is 21 KB minified, 9 KB gzipped.
+The overlay sits in its own shadow root, so your CSS does not touch it and it never shows up in your markup or selectors. The script-tag build is 23 KB minified, 9.5 KB gzipped.
 
 **Script tag** (any framework, or none):
 
@@ -114,9 +114,45 @@ const overlay = mountOverlay({
   language: 'tr',            // 'en' or 'tr'
   root: document.querySelector('#app')!,
   onCopy: prompt => console.log(prompt),
+  agent: 'http://127.0.0.1:7337', // where Send posts pins (the MCP server); false hides the button
 })
-overlay.toggle()             // also: setActive, prompt(), pinCount(), clear(), destroy()
+overlay.toggle()             // also: setActive, prompt(), send(), pinCount(), clear(), destroy()
 ```
+
+## Send to Claude Code (MCP)
+
+Copy and paste is the slow step, so the overlay has a **Send** button. It posts the prompt to `pinpoint-ui-mcp`, a small MCP server that Claude Code starts for you, and Claude Code reads it from there. The server is in [`mcp/`](mcp/), has no dependencies and only listens on `127.0.0.1`.
+
+**1. Add the server to Claude Code** (once, for all your projects). It is not on npm yet, so build it from your clone:
+
+```bash
+cd pinpoint-ui
+npm install
+npm run build:mcp
+claude mcp add --scope user pinpoint -- node /absolute/path/to/pinpoint-ui/mcp/dist/cli.js
+```
+
+Once it is published this becomes `claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp`. Check it with `claude mcp list`; it should say `pinpoint: … Connected`. Other MCP clients work the same way: the command is `node …/mcp/dist/cli.js` over stdio.
+
+**2. Pin and send.** In your app press **Alt+Shift+P**, click the elements, write the notes and press **Send**. The button shows *Sent*. If no server answers, it copies the prompt instead and says *Not sent · copied*, so nothing is lost.
+
+**3. Let Claude Code read it.** Any of these works:
+
+- Say *"fix what I pinned"*. Claude Code calls `get_pins` and gets the same prompt Copy would give, with the page it came from.
+- Type `/mcp__pinpoint__pins` to put the pins in your message yourself.
+- Say *"I'll pin something now"*. Claude Code calls `wait_for_pins` and continues as soon as you press Send.
+
+| Tool | What it does |
+|---|---|
+| `get_pins` | Returns the pins waiting, then removes them (`keep: true` leaves them). |
+| `wait_for_pins` | Waits until you press Send (default 120 s, at most 600 s). |
+| `clear_pins` | Discards what is waiting. |
+
+There is also the `pins` prompt (the slash command above) and a `pinpoint://pins` resource that reads without removing.
+
+**Safety.** The server listens on `127.0.0.1:7337` only. It takes pins only from pages served from your own machine (`localhost`, `127.0.0.1`, `[::1]`, `*.localhost`), checks the `Host` header against DNS rebinding, and lets no web page read or clear pins. So a website you visit cannot put text into your agent's context. To send from a dev server on your LAN address, list it: `PINPOINT_ALLOWED_ORIGINS=http://192.168.1.20:5173`.
+
+**Ports and several sessions.** Set `PINPOINT_PORT` (`claude mcp add … -e PINPOINT_PORT=7400 -- node …`) and point the overlay at it with `agent: 'http://127.0.0.1:7400'` or `data-agent="http://127.0.0.1:7400"`; `data-agent="off"` hides the button. If you run two Claude Code sessions, the second one finds the first one's server on the port and reads pins through it; whichever session asks first gets them. When the first session ends, the second takes over the port.
 
 ## React component and source line
 
@@ -148,8 +184,8 @@ Node 22.6 or newer is needed to build and test; the package itself runs in any m
 ## Development
 
 ```bash
-npm test           # node:test + jsdom + React 19
-npm run typecheck
+npm test           # node:test + jsdom + React 19, and the MCP server as a real process
+npm run typecheck  # the browser package and mcp/
 npm run bench      # token measurements, writes bench/results.md
 ```
 
@@ -170,7 +206,7 @@ console.log(prompt, estimateTokens(prompt))
 
 | Function | What it does |
 |---|---|
-| `mountOverlay(options)` | Adds the pin overlay to the page and returns a handle to toggle, read the prompt, clear or remove it. |
+| `mountOverlay(options)` | Adds the pin overlay to the page and returns a handle to toggle, read or send the prompt, clear or remove it. |
 | `snapshotPin(el, root, note, source?)` | Reads everything a prompt needs from a live element: tag, visible text, React source, selector, path, classes, computed styles. |
 | `buildPrompt(pins, language)` | One prompt for all pins, in English (`'en'`) or Turkish (`'tr'`). Empty string for no pins. |
 | `uniqueSelector(el, root)` | The shortest selector that matches only `el` inside `root`: a unique id, naming attributes (`name`, `aria-label`, `data-testid`…), `:nth-of-type`, and the outermost element's classes when needed. |
@@ -188,13 +224,13 @@ console.log(prompt, estimateTokens(prompt))
 
 ## Roadmap
 
-Next up: real-world testing in Vite and Next.js, an MCP server that sends pins straight to Claude Code, element screenshots, Vue and Svelte source lines, and a demo video. Details and reasons are in [ROADMAP.md](ROADMAP.md).
+Next up: real-world testing in Vite and Next.js, the MCP server (in progress, see above), element screenshots, Vue and Svelte source lines, and a demo video. Details and reasons are in [ROADMAP.md](ROADMAP.md).
 
 A live demo runs on the author's site at `/tools`.
 
 ## Contributing
 
-Issues and pull requests are welcome. Please run `npm test` and `npm run typecheck` before opening a PR, and keep the package free of runtime dependencies.
+Issues and pull requests are welcome. Please run `npm test` and `npm run typecheck` before opening a PR, and keep the package and the MCP server free of runtime dependencies.
 
 ## License
 
