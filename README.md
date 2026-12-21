@@ -147,7 +147,7 @@ Tested with React 19.3 in jsdom (esbuild dev build with source maps, including a
 
 ## Install
 
-pinpoint-ui goes into the app you are working on, as a development dependency. It adds nothing to your production build when you load it as shown below.
+pinpoint-ui goes into the app you are working on, as a development dependency. With the Next.js and Vite setups below it adds nothing to your production build; a plain script tag is the exception, so take it out before you deploy.
 
 ```bash
 npm install --save-dev pinpoint-ui     # or: pnpm add -D pinpoint-ui / yarn add -D pinpoint-ui
@@ -200,7 +200,7 @@ if (import.meta.env.DEV) import('pinpoint-ui/auto')
 <script src="https://cdn.jsdelivr.net/npm/pinpoint-ui@0.1/dist/pinpoint.global.js"></script>
 ```
 
-Or serve `node_modules/pinpoint-ui/dist/pinpoint.global.js` yourself. The tag takes `data-lang="tr"`, `data-hotkey="Alt+Shift+O"` and `data-agent="off"` (hides Send).
+Or serve `node_modules/pinpoint-ui/dist/pinpoint.global.js` yourself. The tag loads the overlay wherever the page is served, so remove it before you deploy. The tag takes `data-lang="tr"`, `data-hotkey="Alt+Shift+O"` and `data-agent="off"` (hides Send).
 
 **Use it.** Press **Alt+Shift+P** (⌥⇧P on a Mac), click the elements you mean, write a note under each and press **Copy**, or **Send** with the [MCP server](#send-to-claude-code-mcp). Esc leaves pin mode.
 
