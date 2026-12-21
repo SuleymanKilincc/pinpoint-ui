@@ -26,7 +26,7 @@ claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 
 Version 0.1.2, early. What is and isn't proven yet:
 
-- **Tested:** 43 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
+- **Tested:** 47 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
 - **Tried in a real browser:** the script-tag build in Chromium on a deployed Next.js production site: pin mode, pins, notes and the token count work, and it showed that production builds gave a minified component name, which 0.1.2 no longer adds.
 - **Not tested yet:** the overlay against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button has not been tried from a real browser yet either.
 - **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
@@ -91,9 +91,9 @@ Press **Alt+Shift+P** (⌥⇧P on a Mac) in your running app, click the elements
 
 - **↑** picks the parent of the element under the pointer (a card instead of its title), **↓** goes back, **Enter** or a click pins it. While you type a note, use **Alt+↑ / Alt+↓**.
 - **↑** next to a pin moves it up in the prompt; **×** removes it.
-- When your app re-renders and replaces a pinned element, the pin finds the new one by its selector. A pin whose element has left the page is crossed out and left out of the prompt until it comes back.
+- When your app re-renders and replaces a pinned element, the pin finds the new one by its selector, if that selector names it (a class, an id, an attribute) rather than only counting siblings. A pin whose element has left the page is crossed out and left out of the prompt until it comes back; the markers and the panel follow re-renders by themselves.
 
-The overlay sits in its own shadow root, so your CSS does not touch it and it never shows up in your markup or selectors. The script-tag build is 30 KB minified, 12 KB gzipped.
+The overlay sits in its own shadow root, so your CSS does not touch it and it never shows up in your markup or selectors. The script-tag build is 32 KB minified, 13 KB gzipped.
 
 How to load it in Next.js, Vite or a plain page is under [Install](#install).
 
@@ -161,8 +161,8 @@ So a button's picture costs less than its `styles:` line, while a big section co
 **Limits.**
 
 - Send only. Copy stays text, since a clipboard prompt cannot carry images.
-- Share **this tab**. A window or the whole screen does not line up with the page, so pinpoint-ui refuses it and sends the text alone (the button says *Sent · no images*). The same happens if you decline sharing or your browser has no `getDisplayMedia` (most mobile browsers).
-- The server takes PNG, JPEG and WebP only, at most 12 images of 512 KB each per send, and keeps images for the 5 newest sends.
+- Share **this tab**. In Chrome the page labels itself (Capture Handle), so another tab, a window or the screen is refused and the text goes alone (the button says *Sent · no images*). Firefox and Safari have no such label, so there pinpoint-ui can only check that the shared picture has this page's shape: choose this tab in the picker. The text also goes alone if you decline sharing, your browser has no `getDisplayMedia` (most mobile browsers), or the server refuses the images.
+- The server takes PNG, JPEG and WebP only (checked by their first bytes), at most 12 images of 512 KB each per send, and keeps images for the 5 newest sends. The overlay leaves out what would go past that and says so, rather than lose the text.
 - Not yet tried in a real browser: the cropping maths and the whole send path are tested in jsdom and Node, but no frame from a real shared tab has been cropped yet. Chrome is the target (it offers this tab first); Firefox and Safari let you pick the tab yourself.
 
 **Safety.** The server listens on `127.0.0.1:7337` only. It takes pins only from pages served from your own machine (`localhost`, `127.0.0.1`, `[::1]`, `*.localhost`), checks the `Host` header against DNS rebinding, and lets no web page read or clear pins. So a website you visit cannot put text into your agent's context. To send from a dev server on your LAN address, list it: `PINPOINT_ALLOWED_ORIGINS=http://192.168.1.20:5173`.

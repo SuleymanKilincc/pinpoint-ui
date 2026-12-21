@@ -248,3 +248,74 @@ test('screenshots: off by default, one image per pin when on, and a failed captu
   assert.equal(panelOf().querySelector('button.shots'), null)
   plain.destroy()
 })
+
+test('a pin found only by its position is not moved to the next sibling when its element goes', () => {
+  const root = mount('<ul><li>One</li><li>Two</li><li>Three</li></ul>')
+  const overlay = mountOverlay({ root, reactSource: false, active: true })
+  click(root.querySelectorAll('li')[1])
+  assert.match(overlay.prompt(), /selector: li:nth-of-type\(2\)/)
+  root.querySelectorAll('li')[1].remove()
+  assert.equal(overlay.pinCount(), 0, 'the pin is gone, not moved to "Three"')
+  assert.equal(overlay.prompt(), '')
+  overlay.destroy()
+})
+
+test('a re-render redraws the markers and the panel by itself', async () => {
+  const root = mount('<div><button class="save">Save</button><button class="undo">Undo</button></div>')
+  const overlay = mountOverlay({ root, reactSource: false, active: true })
+  click(root.querySelector('.save')!)
+  click(root.querySelector('.undo')!)
+  const marks = () => panelOf().querySelectorAll('.mark').length
+  await until(() => marks() === 2)
+  root.querySelector('.undo')!.remove()
+  await until(() => marks() === 1)
+  await until(() => panelOf().querySelector('.pin.gone') !== null)
+  overlay.destroy()
+})
+
+test('screenshots: too many are trimmed, a refused send goes again as text, and a late share is stopped', async () => {
+  const { MAX_IMAGES } = await import('../src/index.ts')
+  const html = Array.from({ length: MAX_IMAGES + 2 }, (_, i) => `<i class="n${i}">${i}</i>`).join('')
+  const root = mount(html)
+  const bodies: { images?: unknown[] }[] = []
+  let refuseImages = false
+  const fetchStub = async (_url: string, init: { body: string }) => {
+    const body = JSON.parse(init.body)
+    bodies.push(body)
+    return { ok: !(refuseImages && body.images) } as Response
+  }
+  const realFetch = window.fetch
+  ;(window as unknown as { fetch: unknown }).fetch = fetchStub
+  let release: (() => void) | undefined
+  let stopped = 0
+  let slow = false
+  const capture = {
+    live: true,
+    shoot: async (_el: Element, pin: number) => ({ pin, mimeType: 'image/png' as const, data: 'iVBORw0KGgo=', width: 10, height: 10 }),
+    stop: () => stopped++,
+  }
+  const captureTab = () => (slow ? new Promise<typeof capture>(resolve => (release = () => resolve(capture))) : Promise.resolve(capture))
+  const overlay = mountOverlay({ root, reactSource: false, active: true, screenshots: true, captureTab })
+  try {
+    for (const item of Array.from(root.querySelectorAll('i'))) click(item)
+    assert.equal(await overlay.send(), true)
+    assert.equal(bodies.at(-1)!.images!.length, MAX_IMAGES)
+
+    refuseImages = true
+    assert.equal(await overlay.send(), true)
+    assert.equal(bodies.at(-1)!.images, undefined, 'sent again without the images')
+
+    // The user turns Images off while the browser's picker is still open, then shares anyway
+    panelOf().querySelector<HTMLButtonElement>('button.shots')!.click()
+    panelOf().querySelector<HTMLButtonElement>('button.shots')!.click()
+    slow = true
+    const sending = overlay.send()
+    panelOf().querySelector<HTMLButtonElement>('button.shots')!.click()
+    release!()
+    assert.equal(await sending, true)
+    assert.equal(stopped, 2, 'Images off stopped the first share, and the late one was stopped as it arrived')
+  } finally {
+    overlay.destroy()
+    ;(window as unknown as { fetch: unknown }).fetch = realFetch
+  }
+})

@@ -36,7 +36,7 @@ In your app press Alt+Shift+P, click elements, write notes, press **Send**. Then
 
 ## HTTP endpoint
 
-The overlay posts `{ prompt, url, title, count, images? }` as JSON to `POST /pins`; `images` holds `{ pin, mimeType, data, width, height }` with base64 PNG, JPEG or WebP. `GET /health` says whether a pinpoint server is listening. Reading (`GET /pins`, `GET /pins/wait`) and clearing (`DELETE /pins`) are refused for any request that carries an `Origin` header, so only local processes such as a second pinpoint server can use them. Requests whose `Host` is not `localhost`, `127.0.0.1` or `[::1]` are refused, which blocks DNS rebinding. Bodies are capped at 6 MB (prompts at 200,000 characters, at most 12 images of 512 KB each), at most 20 unread sends are kept, and only the newest 5 keep their images.
+The overlay posts `{ prompt, url, title, count, images? }` as JSON to `POST /pins`; `images` holds `{ pin, mimeType, data, width, height }` with base64 PNG, JPEG or WebP; the server checks the base64 strictly and that its first bytes match the type. `GET /health` says whether a pinpoint server is listening. Reading (`GET /pins`, `GET /pins/wait`) and clearing (`DELETE /pins`) are refused for any request that carries an `Origin` header, so only local processes such as a second pinpoint server can use them. Requests whose `Host` is not `localhost`, `127.0.0.1` or `[::1]` are refused, which blocks DNS rebinding. Bodies are capped at 6 MB (prompts at 200,000 characters, at most 12 images of 512 KB each), at most 20 unread sends are kept, and only the newest 5 keep their images.
 
 ## Requirements
 
