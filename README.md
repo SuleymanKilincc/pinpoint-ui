@@ -26,7 +26,7 @@ claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 
 Version 0.1.2, early. What is and isn't proven yet:
 
-- **Tested:** 32 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
+- **Tested:** 43 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
 - **Tried in a real browser:** the script-tag build in Chromium on a deployed Next.js production site: pin mode, pins, notes and the token count work, and it showed that production builds gave a minified component name, which 0.1.2 no longer adds.
 - **Not tested yet:** the overlay against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button has not been tried from a real browser yet either.
 - **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
@@ -55,7 +55,7 @@ That is 202 tokens. Pasting the 134-line component file with the same request is
 
 ## Measurements
 
-`npm run bench` renders four realistic React + Tailwind pages ([bench/samples](bench/samples)) with React 19, pins elements through the same code the overlay uses, and compares three ways of asking for the same change:
+`npm run bench` renders four realistic React + Tailwind pages, in five pinning cases, ([bench/samples](bench/samples)) with React 19, pins elements through the same code the overlay uses, and compares three ways of asking for the same change:
 
 - **Pinned prompt:** what pinpoint-ui copies.
 - **Paste the file:** the component's whole source file, plus a sentence naming the element and the change.
@@ -68,9 +68,12 @@ Counts are real tokens from the o200k_base tokenizer (via js-tiktoken):
 | Dashboard, 1 pin | 134 lines | 212 | 1,677 | 2,028 | 87% | 90% |
 | Sign-up form, 2 pins | 95 lines | 406 | 1,048 | 642 | 61% | 37% |
 | Pricing section, 1 pin | 109 lines | 226 | 1,179 | 2,236 | 81% | 90% |
+| Pricing plans, 3 pins | 109 lines | 308 | 1,215 | 2,272 | 75% | 86% |
 | Settings page, 1 pin | 172 lines | 246 | 2,015 | 1,704 | 88% | 86% |
 
-Across all four: 1,090 tokens pinned, against 5,919 for pasting the files (82% fewer) and 6,610 for pasting the markup (84% fewer). The source line was found, with the exact line number, for all five pins. Every prompt and a cl100k_base comparison are in [bench/results.md](bench/results.md).
+Across all five: 1,398 tokens pinned, against 7,134 for pasting the files (80% fewer) and 8,882 for pasting the markup (84% fewer). The source line was found, with the exact line number, for all eight pins. Every prompt and a cl100k_base comparison are in [bench/results.md](bench/results.md).
+
+**Several pins that look alike** (the three plan names above) cost less than three single pins: a block whose source, path, classes or styles repeat an earlier block's says `same as [1]` instead. On "Pricing plans, 3 pins" that took the prompt from 438 to 308 tokens (30% fewer). The selector is always written out, since it is what tells the elements apart.
 
 What these numbers do and do not say:
 
@@ -84,7 +87,13 @@ What these numbers do and do not say:
 
 Press **Alt+Shift+P** (⌥⇧P on a Mac) in your running app, click the elements you mean, write a note under each, and copy the prompt. Pinning clicks never reach your app. Click a pinned element again to unpin it; Esc leaves pin mode. The panel shows the prompt's token count and the saving against pasting the page.
 
-The overlay sits in its own shadow root, so your CSS does not touch it and it never shows up in your markup or selectors. The script-tag build is 23 KB minified, 9.5 KB gzipped.
+**Several pins** go into one prompt, numbered as the markers on the page:
+
+- **↑** picks the parent of the element under the pointer (a card instead of its title), **↓** goes back, **Enter** or a click pins it. While you type a note, use **Alt+↑ / Alt+↓**.
+- **↑** next to a pin moves it up in the prompt; **×** removes it.
+- When your app re-renders and replaces a pinned element, the pin finds the new one by its selector. A pin whose element has left the page is crossed out and left out of the prompt until it comes back.
+
+The overlay sits in its own shadow root, so your CSS does not touch it and it never shows up in your markup or selectors. The script-tag build is 30 KB minified, 12 KB gzipped.
 
 How to load it in Next.js, Vite or a plain page is under [Install](#install).
 
@@ -99,6 +108,7 @@ const overlay = mountOverlay({
   root: document.querySelector('#app')!,
   onCopy: prompt => console.log(prompt),
   agent: 'http://127.0.0.1:7337', // where Send posts pins (the MCP server); false hides the button
+  screenshots: false,        // true: Send also attaches a screenshot of each pin (see below)
 })
 overlay.toggle()             // also: setActive, prompt(), send(), pinCount(), clear(), destroy()
 ```
@@ -130,6 +140,30 @@ Check it with `claude mcp list`; it should say `pinpoint: … Connected`. Other 
 | `clear_pins` | Discards what is waiting. |
 
 There is also the `pins` prompt (the slash command above) and a `pinpoint://pins` resource that reads without removing.
+
+### Element screenshots
+
+Some changes are visual: overlap, spacing, a colour that looks wrong. Turn on **Images** in the panel and Send also attaches a cropped screenshot of each pinned element, with 8px around it. `get_pins` returns them as MCP image content after the prompt, each labelled with its pin number. With the script tag, `data-screenshots="on"` starts with Images on.
+
+**How, with no dependencies.** Browsers cannot photograph a DOM element directly. Libraries like html2canvas redraw the page themselves, which is large and gets fonts, images and CSS wrong. pinpoint-ui uses the browser's own Screen Capture API instead (`getDisplayMedia`): the first Send with Images on asks you to share this tab, then one frame is cut into crops on a canvas. The overlay hides itself for the shot, scrolls off-screen pins into view and scrolls back. Sharing stays on until you turn Images off or press the browser's Stop sharing.
+
+**Cost.** Claude counts one token per 28×28 pixel patch of an image ([vision docs](https://platform.claude.com/en/docs/build-with-claude/vision)). Crops are kept at CSS-pixel size (not 2× retina) and at most 800px on the long side. With Images on, the panel shows the estimate next to the text tokens. By that formula:
+
+| Pinned element | Crop | Image tokens |
+|---|---|---:|
+| A button, 120×40 | 136×56 | 10 |
+| A heading, 240×32 | 256×48 | 20 |
+| A pricing card, 320×420 | 336×436 | 192 |
+| A full-width section, 1200×600 | 800×405 (shrunk) | 435 |
+
+So a button's picture costs less than its `styles:` line, while a big section costs about twice a text pin. That is why Images is off by default: turn it on when the problem is something you see, not something you can name.
+
+**Limits.**
+
+- Send only. Copy stays text, since a clipboard prompt cannot carry images.
+- Share **this tab**. A window or the whole screen does not line up with the page, so pinpoint-ui refuses it and sends the text alone (the button says *Sent · no images*). The same happens if you decline sharing or your browser has no `getDisplayMedia` (most mobile browsers).
+- The server takes PNG, JPEG and WebP only, at most 12 images of 512 KB each per send, and keeps images for the 5 newest sends.
+- Not yet tried in a real browser: the cropping maths and the whole send path are tested in jsdom and Node, but no frame from a real shared tab has been cropped yet. Chrome is the target (it offers this tab first); Firefox and Safari let you pick the tab yourself.
 
 **Safety.** The server listens on `127.0.0.1:7337` only. It takes pins only from pages served from your own machine (`localhost`, `127.0.0.1`, `[::1]`, `*.localhost`), checks the `Host` header against DNS rebinding, and lets no web page read or clear pins. So a website you visit cannot put text into your agent's context. To send from a dev server on your LAN address, list it: `PINPOINT_ALLOWED_ORIGINS=http://192.168.1.20:5173`.
 

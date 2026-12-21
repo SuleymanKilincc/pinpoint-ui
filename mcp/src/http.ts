@@ -3,10 +3,16 @@
 // you happen to visit cannot push text into your agent's context.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { PinStore, type NewBatch, type PinBatch } from './store.ts'
+import { PinStore, type NewBatch, type PinBatch, type PinImage } from './store.ts'
 
 export const DEFAULT_PORT = 7337
-export const MAX_BODY_BYTES = 256 * 1024
+export const MAX_BODY_BYTES = 6 * 1024 * 1024
+/** Text-only sends stay small; only screenshots need the larger body */
+export const MAX_PROMPT_CHARS = 200_000
+export const MAX_IMAGES = 12
+export const MAX_IMAGE_BASE64 = 512 * 1024
+const IMAGE_TYPES = new Set(['image/webp', 'image/png', 'image/jpeg'])
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 export const MAX_WAIT_MS = 600_000
 const NAME = 'pinpoint-ui-mcp'
 
@@ -55,17 +61,37 @@ function text(value: unknown, max: number): string {
   return typeof value === 'string' ? value.slice(0, max) : ''
 }
 
+function parseImages(value: unknown): PinImage[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) throw new HttpError(400, '"images" must be an array')
+  if (value.length > MAX_IMAGES) throw new HttpError(400, `At most ${MAX_IMAGES} images per send`)
+  const images = value.map((item, index): PinImage => {
+    const image = (item ?? {}) as Record<string, unknown>
+    const where = `images[${index}]`
+    if (typeof image.mimeType !== 'string' || !IMAGE_TYPES.has(image.mimeType)) throw new HttpError(400, `${where}.mimeType must be image/webp, image/png or image/jpeg`)
+    if (typeof image.data !== 'string' || !image.data || image.data.length > MAX_IMAGE_BASE64 || !BASE64.test(image.data)) {
+      throw new HttpError(400, `${where}.data must be base64, at most ${MAX_IMAGE_BASE64} characters`)
+    }
+    const whole = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0)
+    return { pin: whole(image.pin), mimeType: image.mimeType as PinImage['mimeType'], data: image.data, width: whole(image.width), height: whole(image.height) }
+  })
+  return images.length ? images : undefined
+}
+
 /** Checks what the overlay sent. Throws HttpError(400) when it is not a pin batch. */
 export function parseBatch(body: unknown): NewBatch {
   if (!body || typeof body !== 'object') throw new HttpError(400, 'Expected a JSON object')
   const data = body as Record<string, unknown>
   if (typeof data.prompt !== 'string' || !data.prompt.trim()) throw new HttpError(400, '"prompt" must be a non-empty string')
+  if (data.prompt.length > MAX_PROMPT_CHARS) throw new HttpError(400, `"prompt" is longer than ${MAX_PROMPT_CHARS} characters`)
+  const images = parseImages(data.images)
   const count = typeof data.count === 'number' && Number.isFinite(data.count) ? Math.max(0, Math.floor(data.count)) : 0
   return {
     prompt: data.prompt.trim(),
     url: text(data.url, 2048),
     title: text(data.title, 300),
     count,
+    ...(images ? { images } : {}),
   }
 }
 

@@ -4,8 +4,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { PinStore, MAX_BATCHES, formatBatches } from '../mcp/src/store.ts'
-import { createPinServer, isAllowedOrigin, isLocalHost, listen, MAX_BODY_BYTES } from '../mcp/src/http.ts'
+import { PinStore, MAX_BATCHES, MAX_BATCHES_WITH_IMAGES, formatBatches } from '../mcp/src/store.ts'
+import { createPinServer, isAllowedOrigin, isLocalHost, listen, MAX_BODY_BYTES, MAX_IMAGE_BASE64, MAX_IMAGES } from '../mcp/src/http.ts'
 import { createMcpHandler, handleLine } from '../mcp/src/protocol.ts'
 
 const batch = (prompt: string) => ({ prompt, url: 'http://localhost:5173/', title: 'Shop', count: 1 })
@@ -171,4 +171,57 @@ test('handleLine: parse errors, batches and notifications', async () => {
   assert.equal(await handleLine('   ', handle), undefined)
   const both = await handleLine(JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/initialized' }]), handle)
   assert.ok(Array.isArray(both) && both.length === 1)
+})
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg=='
+const image = (pin: number) => ({ pin, mimeType: 'image/png' as const, data: PNG, width: 136, height: 56 })
+
+test('HTTP: screenshots are checked before they are stored', async () => {
+  const store = new PinStore()
+  const server = createPinServer({ store })
+  const port = await listen(server, 0)
+  const headers = { 'content-type': 'application/json', origin: 'http://localhost:5173' }
+  const post = (body: unknown) => call(port, 'POST', '/pins', headers, JSON.stringify(body))
+  try {
+    assert.equal((await post({ ...batch('two pins'), images: [image(1), image(2)] })).status, 201)
+    const [stored] = await store.take()
+    assert.deepEqual(stored.images?.map(i => i.pin), [1, 2])
+
+    assert.equal((await post({ ...batch('x'), images: 'nope' })).status, 400)
+    assert.equal((await post({ ...batch('x'), images: [{ ...image(1), mimeType: 'image/svg+xml' }] })).status, 400, 'no SVG: it can carry script')
+    assert.equal((await post({ ...batch('x'), images: [{ ...image(1), data: 'not base64!' }] })).status, 400)
+    assert.equal((await post({ ...batch('x'), images: Array.from({ length: MAX_IMAGES + 1 }, (_, i) => image(i + 1)) })).status, 400)
+    assert.equal((await post({ ...batch('x'), images: [{ ...image(1), data: 'A'.repeat(MAX_IMAGE_BASE64 + 4) }] })).status, 400)
+    assert.equal(store.size, 0)
+  } finally {
+    server.close()
+  }
+})
+
+test('store: only the newest sends keep their screenshots', async () => {
+  const store = new PinStore()
+  for (let i = 0; i < MAX_BATCHES_WITH_IMAGES + 2; i++) store.add({ ...batch(`p${i}`), images: [image(1)] })
+  const batches = await store.take()
+  assert.deepEqual(batches.map(b => Boolean(b.images)), [false, false, ...Array(MAX_BATCHES_WITH_IMAGES).fill(true)])
+})
+
+test('MCP: get_pins and the pins prompt return each screenshot as an image after the text', async () => {
+  const store = new PinStore()
+  const { handle } = createMcpHandler({ source: () => store, status: () => 'listening', version: '1' })
+  const rpc = async (method: string, params: Record<string, unknown> = {}) => (await handle({ jsonrpc: '2.0', id: 1, method, params }))!
+
+  store.add({ ...batch('PROMPT'), count: 2, images: [image(1), image(2)] })
+  const peek = (await rpc('resources/read', { uri: 'pinpoint://pins' })).result as { contents: { text: string }[] }
+  assert.match(peek.contents[0].text, /Screenshots of \[1\], \[2\] follow/)
+
+  const result = (await rpc('tools/call', { name: 'get_pins', arguments: {} })).result as { content: { type: string; text?: string; data?: string; mimeType?: string }[] }
+  assert.deepEqual(result.content.map(c => c.type), ['text', 'text', 'image', 'text', 'image'])
+  assert.match(result.content[0].text!, /PROMPT\n\nScreenshots of \[1\], \[2\] follow/)
+  assert.equal(result.content[1].text, '[1] 136×56')
+  assert.equal(result.content[2].data, PNG)
+  assert.equal(result.content[2].mimeType, 'image/png')
+
+  store.add({ ...batch('AGAIN'), images: [image(1)] })
+  const prompt = (await rpc('prompts/get', { name: 'pins' })).result as { messages: { role: string; content: { type: string } }[] }
+  assert.deepEqual(prompt.messages.map(m => m.content.type), ['text', 'text', 'image'])
 })

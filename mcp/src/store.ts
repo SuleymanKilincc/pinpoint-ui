@@ -1,6 +1,17 @@
 // Pins the overlay sent and the agent has not read yet. One "batch" is one press of Send in the
 // overlay: the prompt it built in the browser plus the page it came from.
 
+/** A cropped screenshot of one pinned element, as the overlay captured it */
+export interface PinImage {
+  /** The pin's number in the prompt: [1], [2] ... */
+  pin: number
+  mimeType: 'image/webp' | 'image/png' | 'image/jpeg'
+  /** Base64 */
+  data: string
+  width: number
+  height: number
+}
+
 export interface PinBatch {
   id: number
   /** The prompt the overlay built, exactly as Copy would have copied it */
@@ -9,6 +20,8 @@ export interface PinBatch {
   title: string
   /** How many elements were pinned */
   count: number
+  /** Screenshots of the pinned elements, when the user turned them on */
+  images?: PinImage[]
   /** When the server received it, ISO 8601 */
   receivedAt: string
 }
@@ -25,6 +38,8 @@ export interface PinSource {
 }
 
 export const MAX_BATCHES = 20
+/** Only the newest sends keep their screenshots, so memory stays small if nobody reads */
+export const MAX_BATCHES_WITH_IMAGES = 5
 
 export class PinStore implements PinSource {
   private batches: PinBatch[] = []
@@ -45,6 +60,7 @@ export class PinStore implements PinSource {
     this.batches.push(stored)
     // Keep memory bounded if nobody reads: the oldest sends go first
     if (this.batches.length > MAX_BATCHES) this.batches.splice(0, this.batches.length - MAX_BATCHES)
+    this.batches.slice(0, -MAX_BATCHES_WITH_IMAGES).forEach(old => delete old.images)
     for (const wake of [...this.waiters]) wake()
     return stored
   }
@@ -87,7 +103,10 @@ export function formatBatches(batches: PinBatch[]): string {
     .map(batch => {
       const time = new Date(batch.receivedAt).toLocaleTimeString('en-GB', { hour12: false })
       const page = batch.title ? `${batch.url} (${batch.title})` : batch.url
-      return `Pinned on ${page || 'an unknown page'} at ${time}:\n\n${batch.prompt}`
+      const images = batch.images?.length
+        ? `\n\nScreenshots of ${batch.images.map(image => `[${image.pin}]`).join(', ')} follow, cropped to each element with 8px around it.`
+        : ''
+      return `Pinned on ${page || 'an unknown page'} at ${time}:\n\n${batch.prompt}${images}`
     })
     .join('\n\n---\n\n')
 }
