@@ -3,10 +3,13 @@
 // command in Claude Code) and one resource, all reading the pins the overlay sent.
 
 import { formatBatches, type PinSource } from './store.ts'
+import { cleanExpectations, formatAnswer, type VerifySource } from './verify.ts'
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 export const DEFAULT_WAIT_SECONDS = 120
 export const MAX_WAIT_SECONDS = 600
+export const DEFAULT_VERIFY_SECONDS = 20
+export const MAX_VERIFY_SECONDS = 120
 const RESOURCE_URI = 'pinpoint://pins'
 
 type Id = string | number
@@ -34,13 +37,16 @@ class RpcError extends Error {
 export interface McpOptions {
   /** Where pins are read from; a function because it can change (see cli.ts) */
   source: () => PinSource | Promise<PinSource>
+  /** Where verify_pins asks the overlay to measure again. Without it the tool is not offered. */
+  verifier?: () => VerifySource | Promise<VerifySource>
   /** One line on how the overlay reaches this server, shown when no pins are waiting */
   status: () => string
   version: string
 }
 
 const INSTRUCTIONS = `pinpoint-ui lets the user click UI elements in their running app (overlay hotkey Alt+Shift+P) and send them here. Each pin says exactly where the element is: CSS selector, DOM path, React component and source file:line when known, current classes and computed styles, and the user's note on what should change.
-Call get_pins when the user says they pinned, marked, selected or clicked something, mentions pinpoint, or asks you to fix "this" or "what I sent" in the UI. Call wait_for_pins when they say they are about to pin something. Edit the source files the pins point to; the selectors help you find the element when no file is given.`
+Call get_pins when the user says they pinned, marked, selected or clicked something, mentions pinpoint, or asks you to fix "this" or "what I sent" in the UI. Call wait_for_pins when they say they are about to pin something. Edit the source files the pins point to; the selectors help you find the element when no file is given.
+After your edit has reloaded in the browser, call verify_pins to measure the same elements again: it reports which styles, classes and text changed, and checks the exact result you aimed for when you pass expect.`
 
 const TOOLS = [
   {
@@ -61,6 +67,37 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: { timeout_seconds: { type: 'number', minimum: 1, maximum: MAX_WAIT_SECONDS, description: `Default ${DEFAULT_WAIT_SECONDS}` } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'verify_pins',
+    title: 'Verify the edit on the pinned UI elements',
+    description:
+      `Measures the elements the user last sent again, on the live page, and reports what changed since they were pinned: each style (before → after), classes added or removed, text, and elements no longer found. Call it after your edit has reloaded in the browser. Pass expect to check the exact result you aimed for, e.g. [{"pin":1,"property":"background-color","equals":"#dc2626"},{"pin":2,"hasClass":"text-lg"}]. property takes any CSS property or a name from the prompt's styles line (bg, radius, padding, font); colours compare as hex. Waits up to timeout_seconds (default ${DEFAULT_VERIFY_SECONDS}, at most ${MAX_VERIFY_SECONDS}) for the page to answer.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        expect: {
+          type: 'array',
+          maxItems: 50,
+          description: 'What each pin should look like now. Give one of property + equals, hasClass, lacksClass or text per item.',
+          items: {
+            type: 'object',
+            properties: {
+              pin: { type: 'integer', minimum: 1, description: 'The pin number from the prompt: [1], [2] ...' },
+              property: { type: 'string', description: 'CSS property (background-color, font-size) or a styles-line name (bg, radius)' },
+              equals: { type: 'string', description: 'The value property should have, e.g. #dc2626 or 16px' },
+              hasClass: { type: 'string' },
+              lacksClass: { type: 'string' },
+              text: { type: 'string', description: 'The visible text should contain this' },
+            },
+            required: ['pin'],
+            additionalProperties: false,
+          },
+        },
+        timeout_seconds: { type: 'number', minimum: 1, maximum: MAX_VERIFY_SECONDS, description: `Default ${DEFAULT_VERIFY_SECONDS}` },
+      },
       additionalProperties: false,
     },
   },
@@ -108,6 +145,13 @@ export function createMcpHandler(options: McpOptions) {
       const text = batches.length ? formatBatches(batches) : `No pins arrived within ${seconds} seconds. (${options.status()})`
       return { content: [{ type: 'text', text }] }
     }
+    if (name === 'verify_pins' && options.verifier) {
+      const expect = cleanExpectations(args.expect)
+      const requested = typeof args.timeout_seconds === 'number' && args.timeout_seconds > 0 ? args.timeout_seconds : DEFAULT_VERIFY_SECONDS
+      const seconds = Math.min(requested, MAX_VERIFY_SECONDS)
+      const answer = await (await options.verifier()).ask(expect, seconds * 1000, signal)
+      return { content: [{ type: 'text', text: formatAnswer(answer, seconds, options.status()) }] }
+    }
     if (name === 'clear_pins') {
       const count = await source.clear()
       return { content: [{ type: 'text', text: count ? `Cleared ${count} waiting send${count === 1 ? '' : 's'}.` : 'Nothing was waiting.' }] }
@@ -127,7 +171,7 @@ export function createMcpHandler(options: McpOptions) {
       case 'ping':
         return {}
       case 'tools/list':
-        return { tools: TOOLS }
+        return { tools: options.verifier ? TOOLS : TOOLS.filter(tool => tool.name !== 'verify_pins') }
       case 'tools/call': {
         const abort = new AbortController()
         if (id !== undefined && id !== null) running.set(id, abort)

@@ -14,3 +14,5 @@ export { resolveSource, resolveReactSource, originalPosition, loadSourceMap, cle
 export type { FetchText, OriginalPosition } from './sourcemap.ts'
 export { mountOverlay, parseHotkey, matchesHotkey, DEFAULT_AGENT } from './overlay.ts'
 export type { OverlayOptions, OverlayHandle } from './overlay.ts'
+export { takeBaseline, findAgain, diffStyles, checkExpectation, parseExpectations, parseBaselines, verifyPins, formatReport, summarizeReport } from './verify.ts'
+export type { Baseline, Expectation, FoundBy, StyleChange, CheckResult, PinVerdict, VerifyReport, VerifyOptions } from './verify.ts'

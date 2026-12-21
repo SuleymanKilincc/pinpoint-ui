@@ -28,7 +28,7 @@ Version 0.1.2, early. What is and isn't proven yet:
 
 - **Tested:** 32 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
 - **Tried in a real browser:** the script-tag build in Chromium on a deployed Next.js production site: pin mode, pins, notes and the token count work, and it showed that production builds gave a minified component name, which 0.1.2 no longer adds.
-- **Not tested yet:** the overlay against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button has not been tried from a real browser yet either.
+- **Not tested yet:** the overlay against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button and Verify (including `verify_pins` after a real hot reload) have not been tried from a real browser yet either.
 - **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
 
 Bug reports with the framework, browser and the prompt you got are the most useful thing right now.
@@ -127,6 +127,7 @@ Check it with `claude mcp list`; it should say `pinpoint: … Connected`. Other 
 |---|---|
 | `get_pins` | Returns the pins waiting, then removes them (`keep: true` leaves them). |
 | `wait_for_pins` | Waits until you press Send (default 120 s, at most 600 s). |
+| `verify_pins` | Measures the pinned elements again after the edit and reports what changed (see [Verify the fix](#verify-the-fix)). |
 | `clear_pins` | Discards what is waiting. |
 
 There is also the `pins` prompt (the slash command above) and a `pinpoint://pins` resource that reads without removing.
@@ -134,6 +135,28 @@ There is also the `pins` prompt (the slash command above) and a `pinpoint://pins
 **Safety.** The server listens on `127.0.0.1:7337` only. It takes pins only from pages served from your own machine (`localhost`, `127.0.0.1`, `[::1]`, `*.localhost`), checks the `Host` header against DNS rebinding, and lets no web page read or clear pins. So a website you visit cannot put text into your agent's context. To send from a dev server on your LAN address, list it: `PINPOINT_ALLOWED_ORIGINS=http://192.168.1.20:5173`.
 
 **Ports and several sessions.** Set `PINPOINT_PORT` (`claude mcp add … -e PINPOINT_PORT=7400 -- node …`) and point the overlay at it with `agent: 'http://127.0.0.1:7400'` or `data-agent="http://127.0.0.1:7400"`; `data-agent="off"` hides the button. If you run two Claude Code sessions, the second one finds the first one's server on the port and reads pins through it; whichever session asks first gets them. When the first session ends, the second takes over the port.
+
+## Verify the fix
+
+The agent says it changed the button; did the button change? **Verify** measures the elements you last copied or sent again, on the live page, and compares them with how they looked then:
+
+```
+[1] <button> "Save": changed
+  asked: Make it red
+  bg: #4f46e5 → #dc2626
+  classes: +bg-red-600 -bg-indigo-600
+  ✓ bg = #dc2626
+
+[2] <h2> "Pricing": unchanged
+  asked: Make it bigger
+
+1 changed · 1 unchanged · checks 1/1 passed
+```
+
+- **In the panel:** after Copy or Send, the panel shows *Last sent* with a **Verify** button. The baseline is kept in `sessionStorage`, so it still works after a full page reload.
+- **From the agent:** after its edit has reloaded, Claude Code calls `verify_pins`. The overlay (once it has sent pins) waits for that call, measures and answers, so the agent sees whether its edit landed without you doing anything. It can pass what it aimed for, `[{"pin":1,"property":"background-color","equals":"#dc2626"}]`, `hasClass`, `lacksClass` or `text`, and each becomes a ✓ or ✗ with the value the page shows. Colours compare as hex, lengths within half a pixel.
+- **Finding the element again:** the same node while it exists (React keeps nodes across most hot reloads), then the stored selector, then the same tag with the same text, then the selector without its classes, since the class that named the element is often the one the agent changed. An element none of these finds exactly once is reported as not found.
+- **What it does not prove:** "changed" means the computed styles, classes or text differ, not that the change is the one asked for. Only expectations check that. Size also changes when the layout around the element does.
 
 ## React component and source line
 
@@ -257,6 +280,7 @@ console.log(prompt, estimateTokens(prompt))
 | `sanitizeMarkup(html)` | Cleans untrusted markup before it is shown: removes scripts, frames, `on*` handlers and `javascript:` links, and returns nodes ready to import. |
 | `reactSource(el)` | Component name and source line from React's dev fields, without fetching anything. |
 | `resolveReactSource(el, fetchText?)` | The same, mapped through source maps; for React 19 dev servers. |
+| `takeBaseline(el, root, note, pin)` / `verifyPins(baselines, root, options)` | Records how an element looks, then measures it again: styles before → after, classes added and removed, text, and expectations as pass or fail. `formatReport(report, language)` writes it as text. |
 | `estimateTokens(text)` / `savingsPercent(prompt, baseline)` | A rough token count with no tokenizer download (it reads high, see Measurements), and the saving against a baseline. |
 
 ## Tips

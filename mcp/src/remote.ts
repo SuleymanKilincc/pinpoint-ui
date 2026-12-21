@@ -3,6 +3,7 @@
 // sessions can use the tools (whichever reads first gets the pins).
 
 import type { PinBatch, PinSource } from './store.ts'
+import type { VerifyAnswer, VerifySource } from './verify.ts'
 
 export interface Health {
   ok: boolean
@@ -23,7 +24,7 @@ export async function probe(port: number, timeoutMs = 1000): Promise<Health | un
   }
 }
 
-export class RemoteSource implements PinSource {
+export class RemoteSource implements PinSource, VerifySource {
   readonly port: number
   constructor(port: number) {
     this.port = port
@@ -50,5 +51,19 @@ export class RemoteSource implements PinSource {
 
   async clear(): Promise<number> {
     return (await this.call<{ cleared: number }>('/pins', { method: 'DELETE' })).cleared
+  }
+
+  async ask(expect: unknown[], timeoutMs: number, signal?: AbortSignal): Promise<VerifyAnswer> {
+    try {
+      return await this.call<VerifyAnswer>('/verify/ask', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ expect, timeout: Math.round(timeoutMs) }),
+        signal,
+      })
+    } catch (error) {
+      if (signal?.aborted) return {}
+      throw error
+    }
   }
 }

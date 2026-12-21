@@ -14,6 +14,7 @@ import { DEFAULT_PORT, createPinServer, listen } from './http.ts'
 import { handleLine, createMcpHandler } from './protocol.ts'
 import { probe, RemoteSource } from './remote.ts'
 import { PinStore, type PinSource } from './store.ts'
+import { VerifyHub, type VerifySource } from './verify.ts'
 
 const log = (message: string) => process.stderr.write(`[pinpoint] ${message}\n`)
 
@@ -37,6 +38,7 @@ const allowedOrigins = (process.env.PINPOINT_ALLOWED_ORIGINS ?? '')
   .filter(Boolean)
 
 const store = new PinStore()
+const verifyHub = new VerifyHub()
 let server: Server | undefined
 let port = requestedPort
 let mode: 'hub' | 'remote' | 'blocked' = 'blocked'
@@ -49,6 +51,8 @@ async function connect(): Promise<void> {
     allowedOrigins,
     version,
     onPins: batch => log(`received ${batch.count} pin${batch.count === 1 ? '' : 's'} from ${batch.url || 'a page'}`),
+    verify: verifyHub,
+    onReport: result => log(`received a verification report from ${result.url || 'a page'}`),
   })
   try {
     port = await listen(candidate, requestedPort)
@@ -78,13 +82,18 @@ async function source(): Promise<PinSource> {
   return mode === 'remote' && remote ? remote : store
 }
 
+async function verifier(): Promise<VerifySource> {
+  await source()
+  return mode === 'remote' && remote ? remote : verifyHub
+}
+
 function status(): string {
   if (mode === 'hub') return `pinpoint is listening on http://127.0.0.1:${port}`
   if (mode === 'remote') return `pins are read from the pinpoint server on port ${requestedPort}`
   return `port ${requestedPort} is used by another program, so the overlay cannot reach pinpoint; set PINPOINT_PORT to a free port`
 }
 
-const mcp = createMcpHandler({ source, status, version })
+const mcp = createMcpHandler({ source, verifier, status, version })
 
 function write(message: unknown) {
   process.stdout.write(`${JSON.stringify(message)}\n`)

@@ -7,6 +7,7 @@ import { formatSource, type SourceInfo } from './source.ts'
 import { resolveReactSource, sameOriginFetch, type FetchText } from './sourcemap.ts'
 import { estimateTokens, savingsPercent } from './tokens.ts'
 import { uniqueSelector } from './dom.ts'
+import { formatReport, parseBaselines, parseExpectations, summarizeReport, takeBaseline, verifyPins, type Baseline, type Expectation, type VerifyReport } from './verify.ts'
 
 export interface OverlayOptions {
   /** Toggles pin mode. Letters and digits match the physical key, so Alt+Shift+P works on a Mac too. */
@@ -29,6 +30,13 @@ export interface OverlayOptions {
   agent?: string | false
   /** Called with the prompt after the agent's server took it */
   onSend?: (prompt: string) => void
+  /** Called with every verification report, from the Verify button or the agent's verify_pins */
+  onVerify?: (report: VerifyReport) => void
+  /**
+   * Where the pins last copied or sent are kept, so Verify still works after a full page reload.
+   * Default: sessionStorage. null keeps them in memory only.
+   */
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
 }
 
 export const DEFAULT_AGENT = 'http://127.0.0.1:7337'
@@ -42,6 +50,12 @@ export interface OverlayHandle {
   /** Sends the prompt to the agent's server. Resolves false when nothing took it (server not running). */
   send(): Promise<boolean>
   pinCount(): number
+  /**
+   * Measures the elements that were last copied or sent again and compares them with how they
+   * looked then. Expectations turn the comparison into pass or fail. Undefined when nothing was
+   * copied or sent yet.
+   */
+  verify(expect?: Expectation[]): VerifyReport | undefined
   clear(): void
   destroy(): void
 }
@@ -112,6 +126,9 @@ button.primary:hover { background: #262626; }
 button.ghost { border-color: transparent; padding: 2px 6px; color: #737373; }
 button[aria-pressed="true"] { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
 .empty { color: #737373; padding: 10px 0; }
+.verify { display: flex; align-items: center; gap: 8px; color: #525252; }
+.verify span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report { margin: 0; max-height: 180px; overflow: auto; padding: 8px; border-radius: 6px; background: #fafafa; border: 1px solid #f0f0f0; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 `
 
 const TEXT = {
@@ -131,6 +148,9 @@ const TEXT = {
     remove: 'Remove pin',
     close: 'Close',
     pinMode: 'Pin',
+    verify: 'Verify',
+    verifyTitle: 'Measure the elements you last copied or sent again and show what changed',
+    lastSent: (count: number) => `Last sent: ${count} element${count === 1 ? '' : 's'}`,
     // Odd entries are shown in bold
     tokens: (prompt: number, baseline: number, saving: number) => [
       '≈', prompt.toLocaleString('en'), ' tokens · ', `${saving}%`, ` fewer than the page markup (≈${baseline.toLocaleString('en')})`,
@@ -152,6 +172,9 @@ const TEXT = {
     remove: 'İşareti kaldır',
     close: 'Kapat',
     pinMode: 'İşaretle',
+    verify: 'Doğrula',
+    verifyTitle: 'En son kopyalanan ya da gönderilen öğeleri yeniden ölç ve neyin değiştiğini göster',
+    lastSent: (count: number) => `Son gönderilen: ${count} öğe`,
     tokens: (prompt: number, baseline: number, saving: number) => [
       '≈', prompt.toLocaleString('tr'), ' token · sayfa kodundan ', `%${saving}`, ` az (≈${baseline.toLocaleString('tr')})`,
     ],
@@ -180,6 +203,37 @@ async function copyText(doc: Document, text: string, fallbackParent: Node): Prom
   }
 }
 
+// How long one wait for the agent's verify_pins call lasts before the overlay asks again
+const LISTEN_MS = 25_000
+
+interface Sent {
+  baselines: Baseline[]
+  /** The pinned nodes, while this page still holds them */
+  live?: Map<number, Element>
+  /** Sent to the agent's server (not only copied), so its verify_pins calls are answered */
+  viaAgent: boolean
+}
+
+function sessionStore(view: Window): Storage | undefined {
+  try {
+    return view.sessionStorage
+  } catch {
+    return undefined
+  }
+}
+
+function restoreSent(storage: Pick<Storage, 'getItem'> | undefined, key: string): Sent | undefined {
+  try {
+    const raw = storage?.getItem(key)
+    if (!raw) return undefined
+    const data = JSON.parse(raw) as { baselines?: unknown; viaAgent?: unknown }
+    const baselines = parseBaselines(data.baselines)
+    return baselines.length ? { baselines, viaAgent: data.viaAgent === true } : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Adds the overlay to the page. Call once; the handle turns pin mode on and off and removes it. */
 export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
   const doc = document
@@ -194,6 +248,11 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
   let panelOpen = false
   let hovered: Element | undefined
   const pins: Pin[] = []
+  // What the last Copy or Send handed to the agent, for Verify
+  const storage = options.storage === undefined ? sessionStore(view) : (options.storage ?? undefined)
+  const storageKey = `pinpoint:sent:${view.location?.pathname ?? ''}`
+  let sent: Sent | undefined = restoreSent(storage, storageKey)
+  let lastReport: VerifyReport | undefined
 
   const host = doc.createElement('pinpoint-overlay')
   host.setAttribute('data-pinpoint', '')
@@ -296,6 +355,98 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     return buildPrompt(snapshots, language)
   }
 
+  // ---- verification --------------------------------------------------------------------
+
+  /** How the pins look right now, numbered as in the prompt, to compare against after the edit */
+  function takeSent(viaAgent: boolean): Sent {
+    const live = new Map<number, Element>()
+    const baselines = pins
+      .filter(pin => pin.el.isConnected)
+      .map((pin, index) => {
+        live.set(index + 1, pin.el)
+        return takeBaseline(pin.el, root, pin.note, index + 1)
+      })
+    return { baselines, live, viaAgent }
+  }
+
+  function commitSent(next: Sent) {
+    // Copied after an earlier Send: the agent's server is still the one to listen to
+    sent = { ...next, viaAgent: next.viaAgent || Boolean(sent?.viaAgent) }
+    lastReport = undefined
+    try {
+      storage?.setItem(storageKey, JSON.stringify({ baselines: sent.baselines, viaAgent: sent.viaAgent }))
+    } catch {
+      // Storage full or blocked: Verify still works until the page reloads
+    }
+    if (sent.viaAgent) void listenForChecks()
+  }
+
+  function runVerify(expect: Expectation[] = []): VerifyReport | undefined {
+    if (!sent) return undefined
+    const report = verifyPins(sent.baselines, root, { live: sent.live, expect })
+    lastReport = report
+    options.onVerify?.(report)
+    renderPanel()
+    return report
+  }
+
+  /** Hands a report to the agent's server: the answer to verify_pins, or the latest manual check */
+  async function postReport(report: VerifyReport | undefined, id?: number): Promise<void> {
+    const post = typeof view.fetch === 'function' ? view.fetch.bind(view) : globalThis.fetch
+    if (!agent || !post) return
+    const text = report ? formatReport(report, language) : 'Nothing was sent from this page yet, so there is nothing to verify.'
+    const summary = report && { changed: report.changed, unchanged: report.unchanged, missing: report.missing, passed: report.passed, failed: report.failed }
+    try {
+      await post(`${agent}/verify/report`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id, text, summary, url: view.location?.href ?? '' }),
+        signal: AbortSignal.timeout?.(3000),
+      })
+    } catch {
+      // The server went away; the report is still on screen
+    }
+  }
+
+  // While the pins are with the agent, wait for its verify_pins calls (a long poll, so the server
+  // answers when the agent asks). Stops after a few failures, e.g. when the server is not running.
+  let listening: AbortController | undefined
+  async function listenForChecks() {
+    const get = typeof view.fetch === 'function' ? view.fetch.bind(view) : globalThis.fetch
+    if (!agent || !get || listening) return
+    const abort = new AbortController()
+    listening = abort
+    const pause = (ms: number) => new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, ms)
+      abort.signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true })
+    })
+    let failures = 0
+    while (!abort.signal.aborted && failures < 3) {
+      const started = Date.now()
+      try {
+        const res = await get(`${agent}/verify/next?timeout=${LISTEN_MS}`, { signal: abort.signal })
+        if (res.status === 200) {
+          const request = (await res.json()) as { id?: unknown; expect?: unknown }
+          const report = runVerify(parseExpectations(request.expect))
+          await postReport(report, typeof request.id === 'number' ? request.id : undefined)
+          failures = 0
+        } else if (res.status === 204) {
+          failures = 0
+        } else {
+          // An older server without /verify, or one that refuses this page: stop asking
+          break
+        }
+      } catch {
+        if (abort.signal.aborted) break
+        failures++
+        await pause(1000 * failures)
+      }
+      // Never spin: an answer that came back at once waits a moment before the next ask
+      if (Date.now() - started < 1000) await pause(1000)
+    }
+    if (listening === abort) listening = undefined
+  }
+
   let baselineTokens = 0
   function updateStats() {
     if (pins.length === 0) {
@@ -365,7 +516,9 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     copy.addEventListener('click', async () => {
       const prompt = promptNow()
       if (!prompt) return
+      const snapshot = takeSent(false)
       if (await copyText(doc, prompt, shadow)) {
+        commitSent(snapshot)
         copy.textContent = words.copied
         clearTimeout(copyLabelTimer)
         copyLabelTimer = setTimeout(() => (copy.textContent = words.copy), 1500)
@@ -381,18 +534,20 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
         const prompt = promptNow()
         if (!prompt) return
         sendButton.disabled = true
-        const sent = await sendPrompt(prompt)
+        const snapshot = takeSent(true)
+        const delivered = await sendPrompt(prompt)
         // Nothing took it: copy instead, so the pins are never lost
-        const copied = !sent && (await copyText(doc, prompt, shadow))
+        const copied = !delivered && (await copyText(doc, prompt, shadow))
         if (copied) options.onCopy?.(prompt)
+        if (delivered || copied) commitSent({ ...snapshot, viaAgent: delivered })
         sendButton.disabled = false
-        sendButton.textContent = sent ? words.sent : copied ? words.notSent : words.send
-        sendButton.title = sent || !copied ? words.sendTitle(agent) : words.notSentTitle(agent)
+        sendButton.textContent = delivered ? words.sent : copied ? words.notSent : words.send
+        sendButton.title = delivered || !copied ? words.sendTitle(agent) : words.notSentTitle(agent)
         clearTimeout(sendLabelTimer)
         sendLabelTimer = setTimeout(() => {
           sendButton.textContent = words.send
           sendButton.title = words.sendTitle(agent)
-        }, sent ? 1500 : 4000)
+        }, delivered ? 1500 : 4000)
       })
       actions.append(sendButton)
     }
@@ -400,6 +555,20 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     clearButton.addEventListener('click', () => clear())
     actions.append(clearButton)
     foot.append(stats, actions)
+
+    if (sent) {
+      const row = el(doc, 'div', 'verify')
+      row.append(el(doc, 'span', undefined, lastReport ? summarizeReport(lastReport, language) : words.lastSent(sent.baselines.length)))
+      const verifyButton = el(doc, 'button', 'verify-button', words.verify)
+      verifyButton.title = words.verifyTitle
+      verifyButton.addEventListener('click', () => {
+        const report = runVerify()
+        if (report && sent?.viaAgent) void postReport(report)
+      })
+      row.append(verifyButton)
+      foot.append(row)
+      if (lastReport) foot.append(el(doc, 'pre', 'report', formatReport(lastReport, language)))
+    }
 
     panel.replaceChildren(head, list, foot)
     updateStats()
@@ -498,6 +667,8 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
   }
 
   if (options.active) setActive(true)
+  // Pins were sent to the agent before a full reload: keep answering its verify_pins calls
+  if (sent?.viaAgent) void listenForChecks()
 
   return {
     get active() {
@@ -506,11 +677,16 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     setActive,
     toggle: () => setActive(!active),
     prompt: promptNow,
-    send: () => {
+    send: async () => {
       const prompt = promptNow()
-      return prompt ? sendPrompt(prompt) : Promise.resolve(false)
+      if (!prompt) return false
+      const snapshot = takeSent(true)
+      const ok = await sendPrompt(prompt)
+      if (ok) commitSent(snapshot)
+      return ok
     },
     pinCount: () => pins.length,
+    verify: expect => runVerify(expect ?? []),
     clear,
     destroy() {
       setActive(false)
@@ -524,6 +700,7 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
       else if (frame) clearTimeout(frame)
       clearTimeout(copyLabelTimer)
       clearTimeout(sendLabelTimer)
+      listening?.abort()
       host.remove()
     },
   }
