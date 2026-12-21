@@ -24,10 +24,10 @@ claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 
 ## Status
 
-Version 0.1.2, early. What is and isn't proven yet:
+Version 0.1.3, early. What is and isn't proven yet:
 
 - **Tested:** 49 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
-- **Tried in a real browser:** the script-tag build in Chromium on a deployed Next.js production site: pin mode, pins, notes and the token count work, and it showed that production builds gave a minified component name, which 0.1.2 no longer adds.
+- **Tried in a real browser:** the script-tag build in Chromium on a deployed Next.js production site: pin mode, pins, notes and the token count work, and it showed that production builds gave a minified component name, which 0.1.2 and later no longer add.
 - **Not tested yet:** the overlay against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button has not been tried from a real browser yet either.
 - **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
 
@@ -247,10 +247,10 @@ git clone https://github.com/SuleymanKilincc/pinpoint-ui
 cd pinpoint-ui
 npm install
 npm run build   # dist/ (ES modules) and dist/pinpoint.global.js (script tag)
-npm pack        # pinpoint-ui-0.1.2.tgz, the same file npm would publish
+npm pack        # pinpoint-ui-0.1.3.tgz, the same file npm would publish
 
 cd ../your-app
-npm install --save-dev ../pinpoint-ui/pinpoint-ui-0.1.2.tgz
+npm install --save-dev ../pinpoint-ui/pinpoint-ui-0.1.3.tgz
 ```
 
 Node 22.6 or newer is needed to build and test; the package itself runs in any modern browser.
@@ -263,7 +263,7 @@ npm run typecheck  # the browser package and mcp/
 npm run bench      # token measurements, writes bench/results.md
 ```
 
-Publishing (maintainers): the overlay and the MCP server are two packages. `npm publish` in the repository root and `npm publish` in `mcp/` each run the type check, the tests and the build first.
+Publishing (maintainers): the overlay and the MCP server are two packages. `npm publish` in the repository root and `npm publish` in `mcp/` each check that the clone is on `main`, has no uncommitted changes and is not behind GitHub (so run `git pull` first), then run the type check, the tests and a clean build. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Use
 
