@@ -1,6 +1,6 @@
 {
   "name": "pinpoint-ui-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server for pinpoint-ui: the overlay's Send button hands pinned UI elements straight to Claude Code or any MCP client. No dependencies, localhost only.",
   "license": "MIT",
   "author": "Süleyman Kılınç",
@@ -31,7 +31,7 @@
     "README.md"
   ],
   "scripts": {
-    "prepublishOnly": "npm --prefix .. run typecheck && npm --prefix .. test && npm --prefix .. run build:mcp"
+    "prepublishOnly": "node ../scripts/check-release.mjs && npm --prefix .. run typecheck && npm --prefix .. test && npm --prefix .. run build:mcp"
   },
   "engines": {
     "node": ">=18.17"
