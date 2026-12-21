@@ -26,7 +26,7 @@ claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 
 Version 0.1.2, early. What is and isn't proven yet:
 
-- **Tested:** 30 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
+- **Tested:** 32 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
 - **Tried in a real browser:** the script-tag build in Chromium on a deployed Next.js production site: pin mode, pins, notes and the token count work, and it showed that production builds gave a minified component name, which 0.1.2 no longer adds.
 - **Not tested yet:** the overlay against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button has not been tried from a real browser yet either.
 - **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
