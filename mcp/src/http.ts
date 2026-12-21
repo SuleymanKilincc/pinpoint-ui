@@ -11,8 +11,21 @@ export const MAX_BODY_BYTES = 6 * 1024 * 1024
 export const MAX_PROMPT_CHARS = 200_000
 export const MAX_IMAGES = 12
 export const MAX_IMAGE_BASE64 = 512 * 1024
-const IMAGE_TYPES = new Set(['image/webp', 'image/png', 'image/jpeg'])
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
+/** The first bytes of each image type, so what is stored really is a picture of that type */
+const SIGNATURES: Record<string, (bytes: Buffer) => boolean> = {
+  'image/png': bytes => bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  'image/jpeg': bytes => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff,
+  'image/webp': bytes => bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP',
+}
+
+/** Strict base64 that decodes to an image of the stated type */
+export function isImageData(data: string, mimeType: string): boolean {
+  if (data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return false
+  const bytes = Buffer.from(data, 'base64')
+  // Node ignores bad padding and stray bits; encoding back must give the same text
+  if (bytes.toString('base64') !== data) return false
+  return SIGNATURES[mimeType]?.(bytes) ?? false
+}
 export const MAX_WAIT_MS = 600_000
 const NAME = 'pinpoint-ui-mcp'
 
@@ -68,9 +81,9 @@ function parseImages(value: unknown): PinImage[] | undefined {
   const images = value.map((item, index): PinImage => {
     const image = (item ?? {}) as Record<string, unknown>
     const where = `images[${index}]`
-    if (typeof image.mimeType !== 'string' || !IMAGE_TYPES.has(image.mimeType)) throw new HttpError(400, `${where}.mimeType must be image/webp, image/png or image/jpeg`)
-    if (typeof image.data !== 'string' || !image.data || image.data.length > MAX_IMAGE_BASE64 || !BASE64.test(image.data)) {
-      throw new HttpError(400, `${where}.data must be base64, at most ${MAX_IMAGE_BASE64} characters`)
+    if (typeof image.mimeType !== 'string' || !(image.mimeType in SIGNATURES)) throw new HttpError(400, `${where}.mimeType must be image/webp, image/png or image/jpeg`)
+    if (typeof image.data !== 'string' || !image.data || image.data.length > MAX_IMAGE_BASE64 || !isImageData(image.data, image.mimeType)) {
+      throw new HttpError(400, `${where}.data must be a base64 ${image.mimeType} image, at most ${MAX_IMAGE_BASE64} characters`)
     }
     const whole = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0)
     return { pin: whole(image.pin), mimeType: image.mimeType as PinImage['mimeType'], data: image.data, width: whole(image.width), height: whole(image.height) }
