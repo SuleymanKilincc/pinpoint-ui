@@ -263,7 +263,7 @@ npm run typecheck  # the browser package and mcp/
 npm run bench      # token measurements, writes bench/results.md
 ```
 
-Publishing (maintainers): the overlay and the MCP server are two packages. `npm publish` in the repository root and `npm publish` in `mcp/` each check that the clone is on `main`, has no uncommitted changes and is not behind GitHub (so run `git pull` first), then run the type check, the tests and a clean build. See [CHANGELOG.md](CHANGELOG.md).
+Publishing (maintainers): the overlay and the MCP server are two packages. `npm publish` in the repository root and `npm publish` in `mcp/` each check that the clone is on `main`, has no uncommitted changes or new source files and is not behind GitHub (so run `git pull` first; `PINPOINT_SKIP_RELEASE_CHECK=1` skips the check), then run the type check, the tests and a clean build. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Use
 

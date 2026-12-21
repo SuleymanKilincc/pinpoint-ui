@@ -2,7 +2,8 @@
 // is behind GitHub would ship an old build under a new version number. This stops that: the clone
 // must be on main, with no uncommitted changes, and not behind origin/main.
 //
-// No git, or no network for the fetch: it warns and lets the publish go on.
+// Not a git clone: it warns and lets the publish go on. GitHub unreachable: it stops, since it
+// cannot tell whether the clone is behind.
 // To skip it on purpose: PINPOINT_SKIP_RELEASE_CHECK=1 npm publish
 
 import { execFileSync } from 'node:child_process'
@@ -25,12 +26,14 @@ try {
 
 if (branch !== 'main') fail(`you are on "${branch}". Publish from main.`)
 if (git('status', '--porcelain', '--untracked-files=no')) fail('there are uncommitted changes. Commit or stash them first.')
+// New files in the source folders are compiled into the package too
+const untracked = git('status', '--porcelain', '--untracked-files=all', '--', 'src', 'mcp/src')
+if (untracked) fail(`there are files in src/ or mcp/src/ that are not in git:\n${untracked}`)
 
 try {
   git('fetch', '--quiet', 'origin', 'main')
 } catch {
-  console.warn('pinpoint release check: could not reach origin, so it cannot tell whether this clone is up to date.')
-  process.exit(0)
+  fail('could not reach GitHub (git fetch origin main failed), so it cannot tell whether this clone is up to date.')
 }
 const behind = Number(git('rev-list', '--count', 'HEAD..origin/main'))
 if (behind > 0) fail(`this clone is ${behind} commit${behind === 1 ? '' : 's'} behind GitHub. Run "git pull" first.`)
