@@ -26,7 +26,7 @@ claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 
 Version 0.1.2, early. What is and isn't proven yet:
 
-- **Tested:** 32 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
+- **Tested:** 43 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
 - **Tried in a real browser:** the script-tag build in Chromium on a deployed Next.js production site: pin mode, pins, notes and the token count work, and it showed that production builds gave a minified component name, which 0.1.2 no longer adds.
 - **Not tested yet:** the overlay against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button has not been tried from a real browser yet either.
 - **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
@@ -71,9 +71,9 @@ Counts are real tokens from the o200k_base tokenizer (via js-tiktoken):
 | Pricing plans, 3 pins | 109 lines | 308 | 1,215 | 2,272 | 75% | 86% |
 | Settings page, 1 pin | 172 lines | 246 | 2,015 | 1,704 | 88% | 86% |
 
-Across all five: 1,398 tokens pinned, against 7,134 for pasting the files (80% fewer) and 8,882 for pasting the markup (84% fewer). The source line was found, with the exact line number, for all eight pins.
+Across all five: 1,398 tokens pinned, against 7,134 for pasting the files (80% fewer) and 8,882 for pasting the markup (84% fewer). The source line was found, with the exact line number, for all eight pins. Every prompt and a cl100k_base comparison are in [bench/results.md](bench/results.md).
 
-**Several pins that look alike** (the three plan names above) cost less than three single pins: a block whose source, path, classes or styles repeat an earlier block's says `same as [1]` instead. On "Pricing plans, 3 pins" that took the prompt from 438 to 308 tokens (30% fewer). The selector is always written out, since it is what tells the elements apart. Every prompt and a cl100k_base comparison are in [bench/results.md](bench/results.md).
+**Several pins that look alike** (the three plan names above) cost less than three single pins: a block whose source, path, classes or styles repeat an earlier block's says `same as [1]` instead. On "Pricing plans, 3 pins" that took the prompt from 438 to 308 tokens (30% fewer). The selector is always written out, since it is what tells the elements apart.
 
 What these numbers do and do not say:
 
