@@ -73,6 +73,27 @@ const samples: Sample[] = [
     ],
   },
   {
+    file: 'Pricing.tsx',
+    title: 'Pricing plans, 3 pins',
+    pins: [
+      {
+        find: { tag: 'h3', text: 'Hobby' },
+        describe: 'The "Hobby" plan name on the first pricing card',
+        note: 'Make the plan names larger, 18px',
+      },
+      {
+        find: { tag: 'h3', text: 'Pro' },
+        describe: 'The "Pro" plan name on the second card',
+        note: 'Same as [1]',
+      },
+      {
+        find: { tag: 'h3', text: 'Team' },
+        describe: 'The "Team" plan name on the third card',
+        note: 'Same as [1]',
+      },
+    ],
+  },
+  {
     file: 'Settings.tsx',
     title: 'Settings page, 1 pin',
     pins: [
@@ -187,7 +208,7 @@ const table = [
 ].join('\n')
 
 const sum = (pick: (row: Row) => number) => rows.reduce((total, row) => total + pick(row), 0)
-const totals = `Across all four: ${n(sum(r => r.pinned.o200k))} pinned tokens against ${n(sum(r => r.file.o200k))} for pasting the files (${percent(sum(r => r.pinned.o200k), sum(r => r.file.o200k))} fewer) and ${n(sum(r => r.markup.o200k))} for pasting the markup (${percent(sum(r => r.pinned.o200k), sum(r => r.markup.o200k))} fewer).`
+const totals = `Across all ${rows.length} samples: ${n(sum(r => r.pinned.o200k))} pinned tokens against ${n(sum(r => r.file.o200k))} for pasting the files (${percent(sum(r => r.pinned.o200k), sum(r => r.file.o200k))} fewer) and ${n(sum(r => r.markup.o200k))} for pasting the markup (${percent(sum(r => r.pinned.o200k), sum(r => r.markup.o200k))} fewer).`
 
 const check = [
   '| Sample | Prompt | o200k_base | cl100k_base | estimateTokens |',
