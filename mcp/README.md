@@ -6,16 +6,14 @@ No dependencies. Listens on `127.0.0.1` only and takes pins only from pages serv
 
 ## Setup
 
-Not on npm yet. From a clone of pinpoint-ui:
-
 ```bash
-npm install
-npm run build:mcp
-claude mcp add --scope user pinpoint -- node /absolute/path/to/pinpoint-ui/mcp/dist/cli.js
+claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 claude mcp list   # pinpoint: … Connected
 ```
 
-Once published: `claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp`.
+For other MCP clients the command is `npx -y pinpoint-ui-mcp` over stdio. Then load the overlay in your app as the [pinpoint-ui README](https://github.com/SuleymanKilincc/pinpoint-ui#install) shows.
+
+Before it is on npm, build it from a clone of pinpoint-ui (`npm install && npm run build:mcp`) and use `node /absolute/path/to/pinpoint-ui/mcp/dist/cli.js` as the command.
 
 ## Use
 

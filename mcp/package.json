@@ -10,12 +10,29 @@
     "directory": "mcp"
   },
   "homepage": "https://github.com/SuleymanKilincc/pinpoint-ui/tree/main/mcp#readme",
-  "keywords": ["mcp", "model-context-protocol", "claude-code", "pinpoint-ui", "ai", "devtools"],
+  "bugs": {
+    "url": "https://github.com/SuleymanKilincc/pinpoint-ui/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "pinpoint-ui",
+    "ai",
+    "devtools"
+  ],
   "type": "module",
   "bin": {
-    "pinpoint-ui-mcp": "./dist/cli.js"
+    "pinpoint-ui-mcp": "dist/cli.js"
   },
-  "files": ["dist"],
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "prepublishOnly": "npm --prefix .. run typecheck && npm --prefix .. test && npm --prefix .. run build:mcp"
+  },
   "engines": {
     "node": ">=18.17"
   }

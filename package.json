@@ -1,6 +1,6 @@
 {
   "name": "pinpoint-ui",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Click any UI element and get a structured, token-efficient prompt for AI coding agents: exact CSS selector, DOM path, computed styles and your note.",
   "license": "MIT",
   "author": "Süleyman Kılınç",
@@ -28,11 +28,13 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./auto": {
       "types": "./dist/auto.d.ts",
-      "import": "./dist/auto.js"
+      "import": "./dist/auto.js",
+      "default": "./dist/auto.js"
     },
     "./pinpoint.global.js": "./dist/pinpoint.global.js"
   },

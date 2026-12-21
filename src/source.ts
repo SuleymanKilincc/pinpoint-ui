@@ -37,6 +37,11 @@ function fiberOf(el: Element): Fiber | undefined {
   return undefined
 }
 
+/** React development builds set these fields on every fiber, null or not; production builds leave them out */
+function isDevFiber(fiber: Fiber): boolean {
+  return '_debugOwner' in fiber || '_debugSource' in fiber || '_debugStack' in fiber
+}
+
 function nameOfType(type: unknown, depth = 0): string | undefined {
   if (depth > 3 || !type) return undefined
   if (typeof type === 'function') {
@@ -148,7 +153,9 @@ function locationOf(fiber: Fiber): StackFrame | undefined {
  */
 export function reactSourceChain(el: Element, max = 6): SourceInfo[] {
   const fiber = fiberOf(el)
-  if (!fiber) return []
+  // Production builds keep no debug fields and minify component names (a pin on a deployed
+  // Next.js site read "_"), so they get no source at all
+  if (!fiber || !isDevFiber(fiber)) return []
   const chain: SourceInfo[] = []
   let current: Fiber | undefined = fiber
   for (let steps = 0; current && steps < 30 && chain.length < max; steps++) {

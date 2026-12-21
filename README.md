@@ -10,30 +10,25 @@ Zero runtime dependencies, no framework, plain DOM code. It works as a library, 
 
 ## Quick start
 
-pinpoint-ui is not on npm yet (see [Install](#install)). Once it is:
-
 ```bash
 npm install --save-dev pinpoint-ui
 ```
 
-Then load the overlay only in development:
+Load the overlay in development only (setups for Next.js, Vite and plain HTML are under [Install](#install)), run your app, press **Alt+Shift+P**, click what you want changed, write a note under each pin and copy the prompt into Claude Code or Cursor.
 
-```ts
-// Vite
-if (import.meta.env.DEV) import('pinpoint-ui/auto')
+Using Claude Code? Add the MCP server once and press **Send** instead of copying:
 
-// Next.js, in a client component
-if (process.env.NODE_ENV === 'development') import('pinpoint-ui/auto')
+```bash
+claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 ```
-
-Run your app, press **Alt+Shift+P**, click what you want changed, write a note under each pin and copy the prompt into Claude Code or Cursor. With the [MCP server](#send-to-claude-code-mcp) running, press **Send** instead and Claude Code reads the pins itself, no copy and paste.
 
 ## Status
 
-Version 0.1.0, early. What is and isn't proven yet:
+Version 0.1.2, early. What is and isn't proven yet:
 
-- **Tested:** 30 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
-- **Not tested yet:** the overlay in a real browser against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button has not been tried from a real browser yet either.
+- **Tested:** 32 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
+- **Tried in a real browser:** the script-tag build in Chromium on a deployed Next.js production site: pin mode, pins, notes and the token count work, and it showed that production builds gave a minified component name, which 0.1.2 no longer adds.
+- **Not tested yet:** the overlay against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button has not been tried from a real browser yet either.
 - **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
 
 Bug reports with the framework, browser and the prompt you got are the most useful thing right now.
@@ -91,18 +86,7 @@ Press **Alt+Shift+P** (⌥⇧P on a Mac) in your running app, click the elements
 
 The overlay sits in its own shadow root, so your CSS does not touch it and it never shows up in your markup or selectors. The script-tag build is 23 KB minified, 9.5 KB gzipped.
 
-**Script tag** (any framework, or none):
-
-```html
-<script src="node_modules/pinpoint-ui/dist/pinpoint.global.js" data-lang="en" data-hotkey="Alt+Shift+P"></script>
-```
-
-**Dev-only import** (Vite, Next.js client code, anything with dynamic import):
-
-```ts
-if (import.meta.env.DEV) import('pinpoint-ui/auto')          // Vite
-if (process.env.NODE_ENV === 'development') import('pinpoint-ui/auto')  // Next.js, in a client component
-```
+How to load it in Next.js, Vite or a plain page is under [Install](#install).
 
 **With options:**
 
@@ -123,16 +107,13 @@ overlay.toggle()             // also: setActive, prompt(), send(), pinCount(), c
 
 Copy and paste is the slow step, so the overlay has a **Send** button. It posts the prompt to `pinpoint-ui-mcp`, a small MCP server that Claude Code starts for you, and Claude Code reads it from there. The server is in [`mcp/`](mcp/), has no dependencies and only listens on `127.0.0.1`.
 
-**1. Add the server to Claude Code** (once, for all your projects). It is not on npm yet, so build it from your clone:
+**1. Add the server to Claude Code** (once, for all your projects):
 
 ```bash
-cd pinpoint-ui
-npm install
-npm run build:mcp
-claude mcp add --scope user pinpoint -- node /absolute/path/to/pinpoint-ui/mcp/dist/cli.js
+claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 ```
 
-Once it is published this becomes `claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp`. Check it with `claude mcp list`; it should say `pinpoint: … Connected`. Other MCP clients work the same way: the command is `node …/mcp/dist/cli.js` over stdio.
+Check it with `claude mcp list`; it should say `pinpoint: … Connected`. Other MCP clients work the same way: the command is `npx -y pinpoint-ui-mcp` over stdio. It needs Node 18.17 or newer. Before the package is on npm, build it from a clone instead (`npm install && npm run build:mcp`) and use `node /absolute/path/to/pinpoint-ui/mcp/dist/cli.js` as the command.
 
 **2. Pin and send.** In your app press **Alt+Shift+P**, click the elements, write the notes and press **Send**. The button shows *Sent*. If no server answers, it copies the prompt instead and says *Not sent · copied*, so nothing is lost.
 
@@ -166,17 +147,76 @@ Tested with React 19.3 in jsdom (esbuild dev build with source maps, including a
 
 ## Install
 
-Not on npm yet. To use it today, build it from a clone and install the packed file in your app:
+pinpoint-ui goes into the app you are working on, as a development dependency. With the Next.js and Vite setups below it adds nothing to your production build; a plain script tag is the exception, so take it out before you deploy.
+
+```bash
+npm install --save-dev pinpoint-ui     # or: pnpm add -D pinpoint-ui / yarn add -D pinpoint-ui
+```
+
+Then load the overlay. Pick the setup that matches your app.
+
+**Next.js (App Router).** Add a small client component and render it once in `app/layout.tsx`:
+
+```tsx
+// app/pinpoint.tsx
+'use client'
+import { useEffect } from 'react'
+
+export default function Pinpoint() {
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'development') import('pinpoint-ui/auto')
+  }, [])
+  return null
+}
+```
+
+```tsx
+// app/layout.tsx
+import Pinpoint from './pinpoint'
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        {children}
+        <Pinpoint />
+      </body>
+    </html>
+  )
+}
+```
+
+With the Pages Router, put the same `useEffect` in `pages/_app.tsx`.
+
+**Vite** (React, Vue, Svelte or plain), in your entry file such as `src/main.tsx`:
+
+```ts
+if (import.meta.env.DEV) import('pinpoint-ui/auto')
+```
+
+**Plain HTML, or any other stack.** Add the script tag to your page while you work on it:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/pinpoint-ui@0.1/dist/pinpoint.global.js"></script>
+```
+
+Or serve `node_modules/pinpoint-ui/dist/pinpoint.global.js` yourself. The tag loads the overlay wherever the page is served, so remove it before you deploy. The tag takes `data-lang="tr"`, `data-hotkey="Alt+Shift+O"` and `data-agent="off"` (hides Send).
+
+**Use it.** Press **Alt+Shift+P** (⌥⇧P on a Mac), click the elements you mean, write a note under each and press **Copy**, or **Send** with the [MCP server](#send-to-claude-code-mcp). Esc leaves pin mode.
+
+**What works where.** Selector, DOM path, classes, computed styles, notes, token count and Send work on any page, with any framework or none. The `source:` line with the component's file and line needs a React development build; Vue and Svelte get it later (see the roadmap). Production builds never get a source line.
+
+**Before it is on npm**, `npm install github:SuleymanKilincc/pinpoint-ui` does not work: the built `dist/` folder is not in the repository. Build it from a clone and install the packed file:
 
 ```bash
 git clone https://github.com/SuleymanKilincc/pinpoint-ui
 cd pinpoint-ui
 npm install
 npm run build   # dist/ (ES modules) and dist/pinpoint.global.js (script tag)
-npm pack        # pinpoint-ui-0.1.1.tgz, the same file npm would publish
+npm pack        # pinpoint-ui-0.1.2.tgz, the same file npm would publish
 
 cd ../your-app
-npm install --save-dev ../pinpoint-ui/pinpoint-ui-0.1.1.tgz
+npm install --save-dev ../pinpoint-ui/pinpoint-ui-0.1.2.tgz
 ```
 
 Node 22.6 or newer is needed to build and test; the package itself runs in any modern browser.
@@ -188,6 +228,8 @@ npm test           # node:test + jsdom + React 19, and the MCP server as a real 
 npm run typecheck  # the browser package and mcp/
 npm run bench      # token measurements, writes bench/results.md
 ```
+
+Publishing (maintainers): the overlay and the MCP server are two packages. `npm publish` in the repository root and `npm publish` in `mcp/` each run the type check, the tests and the build first.
 
 ## Use
 
