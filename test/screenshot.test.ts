@@ -2,7 +2,7 @@
 // its image is, and what Claude charges for it. The capture itself needs a real browser.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { estimateImageTokens, imageTokens, planCrop } from '../src/index.ts'
+import { estimateImageTokens, fitImages, imageTokens, MAX_IMAGE_BASE64, MAX_IMAGES, planCrop } from '../src/index.ts'
 
 test('image tokens follow Claude\'s 28×28 patch rule', () => {
   assert.equal(imageTokens(28, 28), 1)
@@ -40,4 +40,14 @@ test('the estimate measures an off-screen element as if it were scrolled into vi
   const below = estimateImageTokens({ left: 100, top: 3000, width: 120, height: 40 }, viewport)
   assert.equal(visible, imageTokens(136, 56))
   assert.equal(below, visible)
+})
+
+test('screenshots past the server\'s limits are left out, so the text is never refused with them', () => {
+  const shot = (pin: number, size = 100) => ({ pin, mimeType: 'image/webp' as const, data: 'A'.repeat(size), width: 10, height: 10 })
+  const many = fitImages(Array.from({ length: MAX_IMAGES + 3 }, (_, i) => shot(i + 1)))
+  assert.equal(many.images.length, MAX_IMAGES)
+  assert.equal(many.dropped, 3)
+  const big = fitImages([shot(1), shot(2, MAX_IMAGE_BASE64 + 4), shot(3)])
+  assert.deepEqual(big.images.map(i => i.pin), [1, 3])
+  assert.equal(big.dropped, 1)
 })

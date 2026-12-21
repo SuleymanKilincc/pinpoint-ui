@@ -2,7 +2,7 @@
 // line on stdin/stdout (the MCP stdio transport). It offers three tools, one prompt (a slash
 // command in Claude Code) and one resource, all reading the pins the overlay sent.
 
-import { formatBatches, type PinBatch, type PinSource } from './store.ts'
+import { formatBatch, formatBatches, type PinBatch, type PinSource } from './store.ts'
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 export const DEFAULT_WAIT_SECONDS = 120
@@ -11,16 +11,18 @@ const RESOURCE_URI = 'pinpoint://pins'
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 
-/** The prompt as text, then each screenshot as an image under a line naming its pin */
+/**
+ * Each send's prompt as text, followed straight away by its own screenshots, each under a line
+ * naming its pin. With several sends waiting, every image sits after the prompt it belongs to.
+ */
 export function batchContent(batches: PinBatch[]): Content[] {
-  const content: Content[] = [{ type: 'text', text: formatBatches(batches) }]
-  for (const batch of batches) {
-    for (const image of batch.images ?? []) {
-      content.push({ type: 'text', text: `[${image.pin}] ${image.width}×${image.height}` })
-      content.push({ type: 'image', data: image.data, mimeType: image.mimeType })
-    }
-  }
-  return content
+  return batches.flatMap((batch, index) => [
+    { type: 'text' as const, text: `${index ? '---\n\n' : ''}${formatBatch(batch)}` },
+    ...(batch.images ?? []).flatMap(image => [
+      { type: 'text' as const, text: `[${image.pin}] ${image.width}×${image.height}` },
+      { type: 'image' as const, data: image.data, mimeType: image.mimeType },
+    ]),
+  ])
 }
 
 type Id = string | number
@@ -112,7 +114,7 @@ export function createMcpHandler(options: McpOptions) {
 
   async function peekText(): Promise<string> {
     const batches = await (await options.source()).take(true)
-    return batches.length ? formatBatches(batches) : emptyText()
+    return batches.length ? formatBatches(batches, 'waiting') : emptyText()
   }
 
   async function callTool(name: unknown, args: Record<string, unknown>, signal: AbortSignal) {

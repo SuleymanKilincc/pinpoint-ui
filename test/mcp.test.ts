@@ -190,6 +190,10 @@ test('HTTP: screenshots are checked before they are stored', async () => {
     assert.equal((await post({ ...batch('x'), images: 'nope' })).status, 400)
     assert.equal((await post({ ...batch('x'), images: [{ ...image(1), mimeType: 'image/svg+xml' }] })).status, 400, 'no SVG: it can carry script')
     assert.equal((await post({ ...batch('x'), images: [{ ...image(1), data: 'not base64!' }] })).status, 400)
+    assert.equal((await post({ ...batch('x'), images: [{ ...image(1), data: 'ab=' }] })).status, 400, 'bad padding')
+    assert.equal((await post({ ...batch('x'), images: [{ ...image(1), mimeType: 'image/jpeg' }] })).status, 400, 'PNG bytes called JPEG')
+    assert.equal((await post({ ...batch('x'), images: [{ ...image(1), data: 'aGVsbG8gd29ybGQh' }] })).status, 400, 'base64 that is not an image')
+    assert.equal((await post({ ...batch('x'), images: [{ ...image(1), mimeType: 'toString' }] })).status, 400, 'an inherited name is not a type')
     assert.equal((await post({ ...batch('x'), images: Array.from({ length: MAX_IMAGES + 1 }, (_, i) => image(i + 1)) })).status, 400)
     assert.equal((await post({ ...batch('x'), images: [{ ...image(1), data: 'A'.repeat(MAX_IMAGE_BASE64 + 4) }] })).status, 400)
     assert.equal(store.size, 0)
@@ -212,7 +216,7 @@ test('MCP: get_pins and the pins prompt return each screenshot as an image after
 
   store.add({ ...batch('PROMPT'), count: 2, images: [image(1), image(2)] })
   const peek = (await rpc('resources/read', { uri: 'pinpoint://pins' })).result as { contents: { text: string }[] }
-  assert.match(peek.contents[0].text, /Screenshots of \[1\], \[2\] follow/)
+  assert.match(peek.contents[0].text, /Screenshots of \[1\], \[2\] are waiting too; get_pins returns them\.$/)
 
   const result = (await rpc('tools/call', { name: 'get_pins', arguments: {} })).result as { content: { type: string; text?: string; data?: string; mimeType?: string }[] }
   assert.deepEqual(result.content.map(c => c.type), ['text', 'text', 'image', 'text', 'image'])
@@ -220,6 +224,15 @@ test('MCP: get_pins and the pins prompt return each screenshot as an image after
   assert.equal(result.content[1].text, '[1] 136×56')
   assert.equal(result.content[2].data, PNG)
   assert.equal(result.content[2].mimeType, 'image/png')
+
+  // Two sends that both have a [1]: each image comes right after its own prompt
+  store.add({ ...batch('FIRST'), images: [image(1)] })
+  store.add({ ...batch('SECOND'), images: [image(1)] })
+  const both = (await rpc('tools/call', { name: 'get_pins', arguments: {} })).result as { content: { type: string; text?: string }[] }
+  assert.deepEqual(both.content.map(c => c.type), ['text', 'text', 'image', 'text', 'text', 'image'])
+  assert.match(both.content[0].text!, /FIRST/)
+  assert.doesNotMatch(both.content[0].text!, /SECOND/)
+  assert.match(both.content[3].text!, /^---\n\nPinned on .*\n\nSECOND/)
 
   store.add({ ...batch('AGAIN'), images: [image(1)] })
   const prompt = (await rpc('prompts/get', { name: 'pins' })).result as { messages: { role: string; content: { type: string } }[] }

@@ -43,6 +43,22 @@ export interface CropOptions {
 
 export const DEFAULT_PADDING = 8
 export const DEFAULT_MAX_SIDE = 800
+/** What the pinpoint MCP server takes per send; the overlay leaves out what would go past it */
+export const MAX_IMAGES = 12
+export const MAX_IMAGE_BASE64 = 512 * 1024
+export const MAX_IMAGES_BASE64_TOTAL = 5 * 1024 * 1024
+
+/** The screenshots that fit the server's limits, in pin order, and whether any were left out */
+export function fitImages(images: PinImage[]): { images: PinImage[]; dropped: number } {
+  const kept: PinImage[] = []
+  let total = 0
+  for (const image of images) {
+    if (kept.length >= MAX_IMAGES || image.data.length > MAX_IMAGE_BASE64 || total + image.data.length > MAX_IMAGES_BASE64_TOTAL) continue
+    kept.push(image)
+    total += image.data.length
+  }
+  return { images: kept, dropped: images.length - kept.length }
+}
 
 /** Claude's image cost: one visual token per 28×28 pixel patch */
 export function imageTokens(width: number, height: number): number {
@@ -88,7 +104,7 @@ export function estimateImageTokens(rect: Box, viewport: { width: number; height
   return plan ? imageTokens(plan.width, plan.height) : 0
 }
 
-export type ScreenshotProblem = 'unsupported' | 'denied' | 'wrong-surface' | 'failed'
+export type ScreenshotProblem = 'unsupported' | 'denied' | 'wrong-surface' | 'too-big' | 'refused' | 'failed'
 
 export class ScreenshotError extends Error {
   readonly problem: ScreenshotProblem
@@ -120,6 +136,9 @@ const nextPaint = (view: Window) =>
  */
 export function startTabCapture(view: Window & typeof globalThis): Promise<TabCapture> {
   if (!canCaptureTab(view)) return Promise.reject(new ScreenshotError('unsupported', 'This browser cannot share a tab (no getDisplayMedia)'))
+  // Capture Handle (Chrome): this page labels itself, so the shared tab can be checked to be this
+  // one. The picker can return any tab, and another tab's pixels must never be sent as this page.
+  const handle = labelThisTab(view)
   // Chrome-only hints are ignored elsewhere: offer this tab first and nothing but tabs
   const request = view.navigator.mediaDevices.getDisplayMedia({
     video: { displaySurface: 'browser', cursor: 'never', frameRate: 30 } as MediaTrackConstraints,
@@ -130,32 +149,69 @@ export function startTabCapture(view: Window & typeof globalThis): Promise<TabCa
     monitorTypeSurfaces: 'exclude',
   } as DisplayMediaStreamOptions)
   return request.then(
-    stream => setUp(view, stream),
+    stream => setUp(view, stream, handle),
     error => {
       throw new ScreenshotError(error?.name === 'NotAllowedError' ? 'denied' : 'failed', error?.message ?? String(error))
     },
   )
 }
 
-async function setUp(view: Window & typeof globalThis, stream: MediaStream): Promise<TabCapture> {
+function labelThisTab(view: Window): string | undefined {
+  const media = view.navigator.mediaDevices as MediaDevices & { setCaptureHandleConfig?: (config: object) => void }
+  if (typeof media.setCaptureHandleConfig !== 'function') return undefined
+  const handle = `pinpoint-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
+  try {
+    media.setCaptureHandleConfig({ handle, exposeOrigin: false, permittedOrigins: [view.location.origin] })
+    return handle
+  } catch {
+    // Not allowed in a frame: fall back to the size check
+    return undefined
+  }
+}
+
+/** False when the browser can tell the shared tab is another one */
+function isThisTab(track: MediaStreamTrack, handle: string | undefined): boolean {
+  const read = (track as MediaStreamTrack & { getCaptureHandle?: () => { handle?: string } | null }).getCaptureHandle
+  if (!handle || typeof read !== 'function') return true
+  return read.call(track)?.handle === handle
+}
+
+async function setUp(view: Window & typeof globalThis, stream: MediaStream, handle: string | undefined): Promise<TabCapture> {
   const doc = view.document
   const [track] = stream.getVideoTracks()
   const stopAll = () => stream.getTracks().forEach(t => t.stop())
-  const surface = (track?.getSettings() as MediaTrackSettings & { displaySurface?: string }).displaySurface
-  // A window or a whole screen does not line up with the page's coordinates
-  if (!track || (surface && surface !== 'browser')) {
+  const video = doc.createElement('video')
+  try {
+    const surface = (track?.getSettings() as MediaTrackSettings & { displaySurface?: string }).displaySurface
+    // A window or a whole screen does not line up with the page's coordinates
+    if (!track || (surface && surface !== 'browser') || !isThisTab(track, handle)) {
+      throw new ScreenshotError('wrong-surface', 'Share this tab, not another tab, a window or the screen')
+    }
+    video.muted = true
+    video.playsInline = true
+    video.srcObject = stream
+    // play() and the first frame both wait on the stream: give the two together 3 seconds
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ScreenshotError('failed', 'The shared tab sent no picture')), 3000)
+    })
+    const ready = (async () => {
+      await video.play()
+      if (!video.videoWidth) await new Promise(resolve => video.addEventListener('loadedmetadata', resolve, { once: true }))
+    })()
+    try {
+      await Promise.race([ready, timeout])
+    } finally {
+      clearTimeout(timer)
+    }
+  } catch (error) {
+    // Never leave the tab shared when nothing will use it
     stopAll()
-    throw new ScreenshotError('wrong-surface', 'Share this tab, not a window or the screen')
+    video.srcObject = null
+    throw error instanceof ScreenshotError ? error : new ScreenshotError('failed', error instanceof Error ? error.message : String(error))
   }
   let live = true
   track.addEventListener('ended', () => (live = false))
-
-  const video = doc.createElement('video')
-  video.muted = true
-  video.playsInline = true
-  video.srcObject = stream
-  await video.play()
-  if (!video.videoWidth) await new Promise(resolve => video.addEventListener('loadedmetadata', resolve, { once: true }))
 
   /** Resolves on the next frame the stream delivers, or after a short wait when the page is still */
   const nextFrame = () =>
@@ -168,7 +224,7 @@ async function setUp(view: Window & typeof globalThis, stream: MediaStream): Pro
       })
     })
 
-  return {
+  const capture: TabCapture = {
     get live() {
       return live
     },
@@ -179,8 +235,10 @@ async function setUp(view: Window & typeof globalThis, stream: MediaStream): Pro
       await nextFrame()
       const viewport = { width: view.innerWidth, height: view.innerHeight }
       const frame = { width: video.videoWidth, height: video.videoHeight }
-      // Another tab of a different size was shared: its frame cannot be mapped onto this page
-      if (Math.abs(frame.width / frame.height - viewport.width / viewport.height) > 0.03) {
+      // Another tab of a different size was shared, or the user switched tabs in the browser's
+      // sharing bar: stop, so the next Send asks again instead of failing the same way
+      if (!isThisTab(track, handle) || Math.abs(frame.width / frame.height - viewport.width / viewport.height) > 0.03) {
+        capture.stop()
         throw new ScreenshotError('wrong-surface', 'The shared tab is not this one')
       }
       const plan = planCrop(el.getBoundingClientRect(), viewport, frame, options)
@@ -203,4 +261,5 @@ async function setUp(view: Window & typeof globalThis, stream: MediaStream): Pro
       video.srcObject = null
     },
   }
+  return capture
 }

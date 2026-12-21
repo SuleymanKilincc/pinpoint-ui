@@ -97,16 +97,24 @@ export class PinStore implements PinSource {
   }
 }
 
-/** The text the agent reads: each batch's prompt under a line saying where and when it was pinned */
-export function formatBatches(batches: PinBatch[]): string {
-  return batches
-    .map(batch => {
-      const time = new Date(batch.receivedAt).toLocaleTimeString('en-GB', { hour12: false })
-      const page = batch.title ? `${batch.url} (${batch.title})` : batch.url
-      const images = batch.images?.length
-        ? `\n\nScreenshots of ${batch.images.map(image => `[${image.pin}]`).join(', ')} follow, cropped to each element with 8px around it.`
-        : ''
-      return `Pinned on ${page || 'an unknown page'} at ${time}:\n\n${batch.prompt}${images}`
-    })
-    .join('\n\n---\n\n')
+/**
+ * The text the agent reads for one send: its prompt under a line saying where and when it was
+ * pinned. `images` says how its screenshots are mentioned: 'follow' when they come right after
+ * this text (get_pins), 'waiting' when they are not included (the resource).
+ */
+export function formatBatch(batch: PinBatch, images: 'follow' | 'waiting' = 'follow'): string {
+  const time = new Date(batch.receivedAt).toLocaleTimeString('en-GB', { hour12: false })
+  const page = batch.title ? `${batch.url} (${batch.title})` : batch.url
+  const pins = batch.images?.map(image => `[${image.pin}]`).join(', ')
+  const note = !pins
+    ? ''
+    : images === 'follow'
+      ? `\n\nScreenshots of ${pins} follow, cropped to each element with 8px around it.`
+      : `\n\nScreenshots of ${pins} are waiting too; get_pins returns them.`
+  return `Pinned on ${page || 'an unknown page'} at ${time}:\n\n${batch.prompt}${note}`
+}
+
+/** Every send's text, one after another */
+export function formatBatches(batches: PinBatch[], images: 'follow' | 'waiting' = 'follow'): string {
+  return batches.map(batch => formatBatch(batch, images)).join('\n\n---\n\n')
 }

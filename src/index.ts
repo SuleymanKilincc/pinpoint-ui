@@ -14,5 +14,5 @@ export { resolveSource, resolveReactSource, originalPosition, loadSourceMap, cle
 export type { FetchText, OriginalPosition } from './sourcemap.ts'
 export { mountOverlay, parseHotkey, matchesHotkey, DEFAULT_AGENT } from './overlay.ts'
 export type { OverlayOptions, OverlayHandle } from './overlay.ts'
-export { imageTokens, planCrop, estimateImageTokens, startTabCapture, canCaptureTab, ScreenshotError, DEFAULT_MAX_SIDE, DEFAULT_PADDING } from './screenshot.ts'
+export { imageTokens, planCrop, estimateImageTokens, fitImages, startTabCapture, canCaptureTab, ScreenshotError, DEFAULT_MAX_SIDE, DEFAULT_PADDING, MAX_IMAGES, MAX_IMAGE_BASE64, MAX_IMAGES_BASE64_TOTAL } from './screenshot.ts'
 export type { PinImage, CropPlan, CropOptions, Box, TabCapture, ScreenshotProblem } from './screenshot.ts'
