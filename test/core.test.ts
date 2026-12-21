@@ -101,3 +101,12 @@ test('token estimates are in a sensible range and savings are never negative', (
   assert.equal(savingsPercent(900, 100), 0)
   assert.equal(savingsPercent(10, 0), 0)
 })
+
+test('several pins with the same look say "same as [n]" instead of repeating it', () => {
+  const root = mount(`<nav><a class="px-3 py-2 text-sm font-medium text-gray-700" href="/a">Docs</a><a class="px-3 py-2 text-sm font-medium text-gray-700" href="/b">Blog</a></nav>`)
+  const [docs, blog] = Array.from(root.querySelectorAll('a'))
+  const prompt = buildPrompt([snapshotPin(docs, root, 'Bold'), snapshotPin(blog, root, 'Bold too')], 'en')
+  assert.match(prompt, /\[1\] <a> "Docs"[\s\S]*classes: px-3 py-2 text-sm font-medium text-gray-700\n/)
+  assert.match(prompt, /\[2\] <a> "Blog"[\s\S]*classes: same as \[1\]\nstyles: same as \[1\]\n/)
+  assert.match(buildPrompt([snapshotPin(docs, root, ''), snapshotPin(blog, root, '')], 'tr'), /classes: \[1\] ile aynı/)
+})

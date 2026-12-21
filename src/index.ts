@@ -14,3 +14,5 @@ export { resolveSource, resolveReactSource, originalPosition, loadSourceMap, cle
 export type { FetchText, OriginalPosition } from './sourcemap.ts'
 export { mountOverlay, parseHotkey, matchesHotkey, DEFAULT_AGENT } from './overlay.ts'
 export type { OverlayOptions, OverlayHandle } from './overlay.ts'
+export { imageTokens, planCrop, estimateImageTokens, startTabCapture, canCaptureTab, ScreenshotError, DEFAULT_MAX_SIDE, DEFAULT_PADDING } from './screenshot.ts'
+export type { PinImage, CropPlan, CropOptions, Box, TabCapture, ScreenshotProblem } from './screenshot.ts'

@@ -22,6 +22,8 @@ if (typeof window !== 'undefined' && !window.pinpoint) {
     active: data.active === 'true',
     // data-agent="off" hides the Send button; a URL points it at another pinpoint MCP server port
     agent: data.agent === 'off' ? false : data.agent || undefined,
+    // data-screenshots="on" starts with Images on (Send attaches a screenshot of each pin)
+    screenshots: data.screenshots === 'on',
   })
 }
 

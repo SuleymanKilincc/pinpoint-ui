@@ -2,12 +2,26 @@
 // line on stdin/stdout (the MCP stdio transport). It offers three tools, one prompt (a slash
 // command in Claude Code) and one resource, all reading the pins the overlay sent.
 
-import { formatBatches, type PinSource } from './store.ts'
+import { formatBatches, type PinBatch, type PinSource } from './store.ts'
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 export const DEFAULT_WAIT_SECONDS = 120
 export const MAX_WAIT_SECONDS = 600
 const RESOURCE_URI = 'pinpoint://pins'
+
+type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
+
+/** The prompt as text, then each screenshot as an image under a line naming its pin */
+export function batchContent(batches: PinBatch[]): Content[] {
+  const content: Content[] = [{ type: 'text', text: formatBatches(batches) }]
+  for (const batch of batches) {
+    for (const image of batch.images ?? []) {
+      content.push({ type: 'text', text: `[${image.pin}] ${image.width}×${image.height}` })
+      content.push({ type: 'image', data: image.data, mimeType: image.mimeType })
+    }
+  }
+  return content
+}
 
 type Id = string | number
 export interface JsonRpcRequest {
@@ -47,7 +61,7 @@ const TOOLS = [
     name: 'get_pins',
     title: 'Get pinned UI elements',
     description:
-      'Returns the UI elements the user pinned in the browser with the pinpoint overlay and sent to you, as a ready-to-follow prompt: for each element its CSS selector, DOM path, React component and source file:line when known, classes, computed styles and the user\'s note. Pins are removed once read unless keep is true.',
+      'Returns the UI elements the user pinned in the browser with the pinpoint overlay and sent to you, as a ready-to-follow prompt: for each element its CSS selector, DOM path, React component and source file:line when known, classes, computed styles and the user\'s note, plus a cropped screenshot of each element when the user turned images on. Pins are removed once read unless keep is true.',
     inputSchema: {
       type: 'object',
       properties: { keep: { type: 'boolean', description: 'Leave the pins waiting so they can be read again. Default false.' } },
@@ -91,22 +105,26 @@ export function createMcpHandler(options: McpOptions) {
   const emptyText = () =>
     `No pins are waiting. In the app, press Alt+Shift+P, click the elements, write what should change and press Send. (${options.status()})`
 
-  async function readPins(keep: boolean): Promise<string> {
+  async function readPins(keep: boolean): Promise<Content[]> {
     const batches = await (await options.source()).take(keep)
+    return batches.length ? batchContent(batches) : [{ type: 'text', text: emptyText() }]
+  }
+
+  async function peekText(): Promise<string> {
+    const batches = await (await options.source()).take(true)
     return batches.length ? formatBatches(batches) : emptyText()
   }
 
   async function callTool(name: unknown, args: Record<string, unknown>, signal: AbortSignal) {
     const source = await options.source()
     if (name === 'get_pins') {
-      return { content: [{ type: 'text', text: await readPins(args.keep === true) }] }
+      return { content: await readPins(args.keep === true) }
     }
     if (name === 'wait_for_pins') {
       const requested = typeof args.timeout_seconds === 'number' && args.timeout_seconds > 0 ? args.timeout_seconds : DEFAULT_WAIT_SECONDS
       const seconds = Math.min(requested, MAX_WAIT_SECONDS)
       const batches = await source.wait(seconds * 1000, signal)
-      const text = batches.length ? formatBatches(batches) : `No pins arrived within ${seconds} seconds. (${options.status()})`
-      return { content: [{ type: 'text', text }] }
+      return { content: batches.length ? batchContent(batches) : [{ type: 'text', text: `No pins arrived within ${seconds} seconds. (${options.status()})` }] }
     }
     if (name === 'clear_pins') {
       const count = await source.clear()
@@ -148,7 +166,8 @@ export function createMcpHandler(options: McpOptions) {
         if (params.name !== 'pins') throw new RpcError(-32602, `Unknown prompt: ${String(params.name)}`)
         return {
           description: PROMPTS[0].description,
-          messages: [{ role: 'user', content: { type: 'text', text: await readPins(false) } }],
+          // A prompt message holds one content item, so each screenshot is a message of its own
+          messages: (await readPins(false)).map(content => ({ role: 'user', content })),
         }
       case 'resources/list':
         return { resources: [{ uri: RESOURCE_URI, name: 'pins', title: 'Pinned UI elements', description: 'The pins waiting to be read. Reading this does not remove them.', mimeType: 'text/plain' }] }
@@ -156,7 +175,8 @@ export function createMcpHandler(options: McpOptions) {
         return { resourceTemplates: [] }
       case 'resources/read':
         if (params.uri !== RESOURCE_URI) throw new RpcError(-32002, `Resource not found: ${String(params.uri)}`)
-        return { contents: [{ uri: RESOURCE_URI, mimeType: 'text/plain', text: await readPins(true) }] }
+        // Text only: a peek at what is waiting, screenshots named but not included
+        return { contents: [{ uri: RESOURCE_URI, mimeType: 'text/plain', text: await peekText() }] }
       default:
         throw new RpcError(-32601, `Method not found: ${method}`)
     }

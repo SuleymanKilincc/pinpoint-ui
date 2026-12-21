@@ -7,6 +7,7 @@ import { formatSource, type SourceInfo } from './source.ts'
 import { resolveReactSource, sameOriginFetch, type FetchText } from './sourcemap.ts'
 import { estimateTokens, savingsPercent } from './tokens.ts'
 import { uniqueSelector } from './dom.ts'
+import { canCaptureTab, estimateImageTokens, ScreenshotError, startTabCapture, type PinImage, type ScreenshotProblem, type TabCapture } from './screenshot.ts'
 
 export interface OverlayOptions {
   /** Toggles pin mode. Letters and digits match the physical key, so Alt+Shift+P works on a Mac too. */
@@ -28,7 +29,14 @@ export interface OverlayOptions {
    */
   agent?: string | false
   /** Called with the prompt after the agent's server took it */
-  onSend?: (prompt: string) => void
+  onSend?: (prompt: string, images: PinImage[]) => void
+  /** How the tab is captured for screenshots. Default: startTabCapture (the browser's getDisplayMedia) */
+  captureTab?: () => Promise<TabCapture>
+  /**
+   * Send a cropped screenshot of each pinned element with the prompt (Send only; Copy stays
+   * text). The browser asks once to share this tab. Off by default: images cost tokens.
+   */
+  screenshots?: boolean
 }
 
 export const DEFAULT_AGENT = 'http://127.0.0.1:7337'
@@ -39,7 +47,10 @@ export interface OverlayHandle {
   toggle(): void
   /** The prompt for the current pins, read from the live page now */
   prompt(): string
-  /** Sends the prompt to the agent's server. Resolves false when nothing took it (server not running). */
+  /**
+   * Sends the prompt to the agent's server, with screenshots when they are on (call it from a
+   * click: sharing the tab needs a user gesture). Resolves false when nothing took it.
+   */
   send(): Promise<boolean>
   pinCount(): number
   clear(): void
@@ -48,6 +59,8 @@ export interface OverlayHandle {
 
 interface Pin {
   el: Element
+  /** Found again by this when the app re-renders and replaces the element */
+  selector: string
   note: string
   source?: SourceInfo
 }
@@ -112,11 +125,13 @@ button.primary:hover { background: #262626; }
 button.ghost { border-color: transparent; padding: 2px 6px; color: #737373; }
 button[aria-pressed="true"] { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
 .empty { color: #737373; padding: 10px 0; }
+.pin.gone .name, .pin.gone .where { color: #a3a3a3; text-decoration: line-through; }
+button:disabled { opacity: 0.4; cursor: default; }
 `
 
 const TEXT = {
   en: {
-    on: 'Click elements to pin them. Esc stops.',
+    on: 'Click to pin. ↑ (Alt+↑ while typing) picks the parent. Esc stops.',
     off: (key: string) => `Pin mode off · ${key}`,
     empty: 'No pins yet.',
     placeholder: 'What should change?',
@@ -129,15 +144,27 @@ const TEXT = {
     notSentTitle: (url: string) => `No pinpoint MCP server answered at ${url}, so the prompt was copied instead`,
     clear: 'Clear',
     remove: 'Remove pin',
+    moveUp: 'Move up',
+    gone: 'not on the page now; left out of the prompt',
     close: 'Close',
     pinMode: 'Pin',
+    shots: 'Images',
+    shotsTitle: 'Send a screenshot of each pinned element too. Your browser asks once to share this tab.',
+    imageTokens: (tokens: number) => ` · images ≈${tokens.toLocaleString('en')} more`,
+    sentNoImages: 'Sent · no images',
+    shotProblem: {
+      unsupported: 'This browser cannot share a tab, so no images were sent.',
+      denied: 'Tab sharing was not allowed, so no images were sent.',
+      'wrong-surface': 'Share this tab (not a window or the screen) to send images.',
+      failed: 'The screenshots failed, so no images were sent.',
+    } satisfies Record<ScreenshotProblem, string>,
     // Odd entries are shown in bold
     tokens: (prompt: number, baseline: number, saving: number) => [
       '≈', prompt.toLocaleString('en'), ' tokens · ', `${saving}%`, ` fewer than the page markup (≈${baseline.toLocaleString('en')})`,
     ],
   },
   tr: {
-    on: 'İşaretlemek için öğelere tıkla. Esc ile çık.',
+    on: 'Tıklayıp işaretle. ↑ (yazarken Alt+↑) üst öğeyi seçer. Esc ile çık.',
     off: (key: string) => `İşaretleme kapalı · ${key}`,
     empty: 'Henüz işaret yok.',
     placeholder: 'Ne değişmeli?',
@@ -150,8 +177,20 @@ const TEXT = {
     notSentTitle: (url: string) => `${url} adresinde pinpoint MCP sunucusu yanıt vermedi, prompt kopyalandı`,
     clear: 'Temizle',
     remove: 'İşareti kaldır',
+    moveUp: 'Yukarı taşı',
+    gone: 'şu an sayfada yok; prompta eklenmiyor',
     close: 'Kapat',
     pinMode: 'İşaretle',
+    shots: 'Görsel',
+    shotsTitle: 'Her işaretli öğenin ekran görüntüsünü de gönder. Tarayıcı bir kez bu sekmeyi paylaşmak için izin ister.',
+    imageTokens: (tokens: number) => ` · görseller ≈${tokens.toLocaleString('tr')} ek`,
+    sentNoImages: 'Gönderildi · görselsiz',
+    shotProblem: {
+      unsupported: 'Bu tarayıcı sekme paylaşamıyor, görsel gönderilmedi.',
+      denied: 'Sekme paylaşımına izin verilmedi, görsel gönderilmedi.',
+      'wrong-surface': 'Görsel için bu sekmeyi paylaş (pencere ya da ekran değil).',
+      failed: 'Ekran görüntüsü alınamadı, görsel gönderilmedi.',
+    } satisfies Record<ScreenshotProblem, string>,
     tokens: (prompt: number, baseline: number, saving: number) => [
       '≈', prompt.toLocaleString('tr'), ' token · sayfa kodundan ', `%${saving}`, ` az (≈${baseline.toLocaleString('tr')})`,
     ],
@@ -193,7 +232,14 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
   let active = false
   let panelOpen = false
   let hovered: Element | undefined
+  // What the pointer is over, and the children left behind by ↑ (so ↓ can go back)
+  let pointed: Element | undefined
+  const trail: Element[] = []
   const pins: Pin[] = []
+  const captureTab = options.captureTab ?? (() => startTabCapture(view as Window & typeof globalThis))
+  const canShoot = Boolean(agent) && (Boolean(options.captureTab) || canCaptureTab(view))
+  let screenshots = canShoot && options.screenshots === true
+  let capture: TabCapture | undefined
 
   const host = doc.createElement('pinpoint-overlay')
   host.setAttribute('data-pinpoint', '')
@@ -218,6 +264,20 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     return target
   }
 
+  /** The pin's element now: the same node, or the one its selector finds after a re-render */
+  function live(pin: Pin): Element | undefined {
+    if (pin.el.isConnected && root.contains(pin.el)) return pin.el
+    const found = pin.selector ? root.querySelector(pin.selector) : null
+    if (found && found !== root && !pins.some(other => other !== pin && other.el === found)) {
+      pin.el = found
+      return found
+    }
+    return undefined
+  }
+
+  /** The pins whose element is on the page now, numbered [1], [2] ... as the prompt numbers them */
+  const present = () => pins.filter(pin => live(pin))
+
   // ---- highlight and markers -------------------------------------------------------------
 
   function placeBox(target: Element | undefined) {
@@ -237,7 +297,7 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
 
   function placeMarks() {
     marks.replaceChildren(
-      ...pins.map((pin, index) => {
+      ...present().map((pin, index) => {
         const mark = el(doc, 'div', 'mark', String(index + 1))
         // Centred on the element's top-right corner, so the number never covers its text
         const rect = pin.el.getBoundingClientRect()
@@ -266,7 +326,7 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
   let sendLabelTimer: ReturnType<typeof setTimeout> | undefined
 
   /** Posts the prompt to the pinpoint MCP server. Never throws: false means it was not taken. */
-  async function sendPrompt(prompt: string): Promise<boolean> {
+  async function sendPrompt(prompt: string, images: PinImage[] = []): Promise<boolean> {
     const post = typeof view.fetch === 'function' ? view.fetch.bind(view) : globalThis.fetch
     if (!agent || !post) return false
     const abort = new AbortController()
@@ -275,10 +335,10 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
       const res = await post(`${agent}/pins`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt, url: view.location?.href ?? '', title: doc.title, count: pins.length, language }),
+        body: JSON.stringify({ prompt, url: view.location?.href ?? '', title: doc.title, count: present().length, language, ...(images.length ? { images } : {}) }),
         signal: abort.signal,
       })
-      if (res.ok) options.onSend?.(prompt)
+      if (res.ok) options.onSend?.(prompt, images)
       return res.ok
     } catch {
       return false
@@ -286,13 +346,55 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
       clearTimeout(timer)
     }
   }
+
+  /**
+   * Crops each pinned element out of the shared tab. The first call asks to share the tab, so it
+   * must run inside the click: startTabCapture is called before anything is awaited.
+   */
+  async function captureImages(shown: Pin[]): Promise<PinImage[]> {
+    if (!capture?.live) capture = await captureTab()
+    const scroll = { x: view.scrollX, y: view.scrollY }
+    // The highlight, the numbers and the panel stay out of the pictures
+    layer.style.visibility = 'hidden'
+    const images: PinImage[] = []
+    try {
+      for (const [index, pin] of shown.entries()) {
+        const target = live(pin)
+        if (!target) continue
+        const rect = target.getBoundingClientRect()
+        if (rect.top < 0 || rect.left < 0 || rect.bottom > view.innerHeight || rect.right > view.innerWidth) {
+          target.scrollIntoView?.({ block: 'center', inline: 'center' })
+        }
+        const image = await capture.shoot(target, index + 1)
+        if (image) images.push(image)
+      }
+    } finally {
+      if (view.scrollX !== scroll.x || view.scrollY !== scroll.y) view.scrollTo(scroll.x, scroll.y)
+      layer.style.visibility = ''
+    }
+    return images
+  }
+
+  /** Send with screenshots when they are on. A failed screenshot never stops the text going out. */
+  async function sendNow(prompt: string): Promise<{ sent: boolean; problem?: ScreenshotProblem }> {
+    let images: PinImage[] = []
+    let problem: ScreenshotProblem | undefined
+    if (screenshots) {
+      try {
+        images = await captureImages(present())
+      } catch (error) {
+        problem = error instanceof ScreenshotError ? error.problem : 'failed'
+      }
+    }
+    return { sent: await sendPrompt(prompt, images), problem }
+  }
   // The line under each pin that shows its source, updated in place when a source map resolves
   const whereLines = new Map<Pin, HTMLElement>()
   const stats = el(doc, 'div', 'stats')
 
   function promptNow(): string {
     // Read the elements again now: styles change (hover, state) after a pin is made
-    const snapshots = pins.filter(pin => pin.el.isConnected).map(pin => snapshotPin(pin.el, root, pin.note, options.reactSource === false ? null : pin.source))
+    const snapshots = present().map(pin => snapshotPin(pin.el, root, pin.note, options.reactSource === false ? null : pin.source))
     return buildPrompt(snapshots, language)
   }
 
@@ -306,6 +408,12 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     const baseline = baselineTokens + estimateTokens(pins.map(pin => pin.note).join('\n'))
     const parts = TEXT[language].tokens(prompt, baseline, savingsPercent(prompt, baseline))
     stats.replaceChildren(...parts.map((part, index) => (index % 2 ? el(doc, 'b', undefined, part) : doc.createTextNode(part))))
+    if (screenshots) {
+      // Measured from the boxes as they are now; the real crops are the same size or smaller
+      const viewport = { width: view.innerWidth, height: view.innerHeight }
+      const images = present().reduce((sum, pin) => sum + estimateImageTokens(pin.el.getBoundingClientRect(), viewport), 0)
+      stats.append(doc.createTextNode(TEXT[language].imageTokens(images)))
+    }
   }
 
   function renderPanel() {
@@ -336,16 +444,23 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     const list = el(doc, 'div', 'list')
     whereLines.clear()
     if (pins.length === 0) list.append(el(doc, 'div', 'empty', words.empty))
+    const shown = present()
     pins.forEach((pin, index) => {
-      const item = el(doc, 'div', 'pin')
+      // Numbers match the prompt and the markers; a pin whose element left the page has none
+      const number = shown.indexOf(pin) + 1
+      const item = el(doc, 'div', number ? 'pin' : 'pin gone')
       const row = el(doc, 'div', 'row')
       const text = (pin.el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)
-      row.append(el(doc, 'span', 'num', String(index + 1)), el(doc, 'span', 'name', `<${pin.el.tagName.toLowerCase()}>${text ? ` "${text}"` : ''}`))
-      const remove = el(doc, 'button', 'ghost', '×')
+      row.append(el(doc, 'span', 'num', number ? String(number) : '–'), el(doc, 'span', 'name', `<${pin.el.tagName.toLowerCase()}>${text ? ` "${text}"` : ''}`))
+      const up = el(doc, 'button', 'ghost up', '↑')
+      up.setAttribute('aria-label', words.moveUp)
+      up.disabled = index === 0
+      up.addEventListener('click', () => movePin(index, index - 1))
+      const remove = el(doc, 'button', 'ghost remove', '×')
       remove.setAttribute('aria-label', words.remove)
-      remove.addEventListener('click', () => removePin(pin.el))
-      row.append(remove)
-      const where = el(doc, 'div', 'where', formatSource(pin.source) || uniqueSelector(pin.el, root))
+      remove.addEventListener('click', () => removePin(pin))
+      row.append(up, remove)
+      const where = el(doc, 'div', 'where', number ? formatSource(pin.source) || pin.selector : words.gone)
       whereLines.set(pin, where)
       const note = el(doc, 'textarea')
       note.placeholder = words.placeholder
@@ -361,7 +476,7 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     const foot = el(doc, 'div', 'foot')
     const actions = el(doc, 'div', 'actions')
     const copy = el(doc, 'button', 'primary', words.copy)
-    copy.disabled = pins.length === 0
+    copy.disabled = shown.length === 0
     copy.addEventListener('click', async () => {
       const prompt = promptNow()
       if (!prompt) return
@@ -376,25 +491,39 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     if (agent) {
       const sendButton = el(doc, 'button', 'send', words.send)
       sendButton.title = words.sendTitle(agent)
-      sendButton.disabled = pins.length === 0
+      sendButton.disabled = shown.length === 0
       sendButton.addEventListener('click', async () => {
         const prompt = promptNow()
         if (!prompt) return
         sendButton.disabled = true
-        const sent = await sendPrompt(prompt)
+        const { sent, problem } = await sendNow(prompt)
         // Nothing took it: copy instead, so the pins are never lost
         const copied = !sent && (await copyText(doc, prompt, shadow))
         if (copied) options.onCopy?.(prompt)
         sendButton.disabled = false
-        sendButton.textContent = sent ? words.sent : copied ? words.notSent : words.send
-        sendButton.title = sent || !copied ? words.sendTitle(agent) : words.notSentTitle(agent)
+        sendButton.textContent = sent ? (problem ? words.sentNoImages : words.sent) : copied ? words.notSent : words.send
+        sendButton.title = sent ? (problem ? words.shotProblem[problem] : words.sendTitle(agent)) : copied ? words.notSentTitle(agent) : words.sendTitle(agent)
         clearTimeout(sendLabelTimer)
         sendLabelTimer = setTimeout(() => {
           sendButton.textContent = words.send
           sendButton.title = words.sendTitle(agent)
-        }, sent ? 1500 : 4000)
+        }, sent && !problem ? 1500 : 4000)
       })
       actions.append(sendButton)
+    }
+    if (canShoot) {
+      const shots = el(doc, 'button', 'shots', words.shots)
+      shots.title = words.shotsTitle
+      shots.setAttribute('aria-pressed', String(screenshots))
+      shots.addEventListener('click', () => {
+        screenshots = !screenshots
+        if (!screenshots) {
+          capture?.stop()
+          capture = undefined
+        }
+        renderPanel()
+      })
+      actions.append(shots)
     }
     const clearButton = el(doc, 'button', undefined, words.clear)
     clearButton.addEventListener('click', () => clear())
@@ -414,7 +543,7 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
   }
 
   function addPin(target: Element) {
-    const pin: Pin = { el: target, note: '' }
+    const pin: Pin = { el: target, selector: uniqueSelector(target, root), note: '' }
     pins.push(pin)
     panelOpen = true
     refresh()
@@ -424,7 +553,7 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
           if (!source || !pins.includes(pin)) return
           pin.source = source
           const where = whereLines.get(pin)
-          if (where) where.textContent = formatSource(source) || uniqueSelector(pin.el, root)
+          if (where && live(pin)) where.textContent = formatSource(source) || pin.selector
           updateStats()
         })
         .catch(() => undefined)
@@ -434,10 +563,23 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     notes[notes.length - 1]?.focus({ preventScroll: true })
   }
 
-  function removePin(target: Element) {
-    const index = pins.findIndex(pin => pin.el === target)
+  function removePin(pin: Pin) {
+    const index = pins.indexOf(pin)
     if (index >= 0) pins.splice(index, 1)
     refresh()
+  }
+
+  function movePin(from: number, to: number) {
+    if (to < 0 || to >= pins.length) return
+    const [pin] = pins.splice(from, 1)
+    pins.splice(to, 0, pin)
+    refresh()
+  }
+
+  function togglePin(target: Element) {
+    const pinned = pins.find(pin => live(pin) === target)
+    if (pinned) removePin(pinned)
+    else addPin(target)
   }
 
   function clear() {
@@ -455,7 +597,13 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
 
   const onMove = (event: Event) => {
     if (!active) return
-    hovered = ours(event) ? undefined : targetOf(event)
+    const target = ours(event) ? undefined : targetOf(event)
+    // Small moves over the same element keep a parent picked with ↑
+    if (target !== pointed) {
+      pointed = target
+      hovered = target
+      trail.length = 0
+    }
     schedulePlace()
   }
 
@@ -465,8 +613,11 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     if (!target) return
     event.preventDefault()
     event.stopImmediatePropagation()
-    if (pins.some(pin => pin.el === target)) removePin(target)
-    else addPin(target)
+    // A parent picked with ↑ wins over the element under the pointer
+    togglePin(hovered && hovered.contains(target) ? hovered : target)
+    // The next pick starts again from what is under the pointer
+    pointed = hovered = target
+    trail.length = 0
   }
 
   const onKey = (event: KeyboardEvent) => {
@@ -475,6 +626,27 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
       setActive(!active)
     } else if (event.key === 'Escape' && active) {
       setActive(false)
+    } else if (active && hovered && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      // ↑ / ↓ walk up to the parent and back, Enter pins. In a note they need Alt, so typing works.
+      const typing = ours(event)
+      if (typing !== event.altKey) return
+      if (event.key === 'ArrowUp') {
+        const parent = hovered.parentElement
+        if (!parent || parent === root || !root.contains(parent)) return
+        trail.push(hovered)
+        hovered = parent
+      } else if (event.key === 'ArrowDown') {
+        const child = trail.pop()
+        if (!child) return
+        hovered = child
+      } else if (event.key === 'Enter' && !typing) {
+        togglePin(hovered)
+      } else {
+        return
+      }
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      schedulePlace()
     }
   }
 
@@ -491,7 +663,11 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
   function setActive(on: boolean) {
     active = on
     if (on) panelOpen = true
-    else hovered = undefined
+    else {
+      hovered = undefined
+      pointed = undefined
+      trail.length = 0
+    }
     doc.documentElement.style.cursor = on ? 'crosshair' : ''
     renderPanel()
     schedulePlace()
@@ -506,11 +682,11 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     setActive,
     toggle: () => setActive(!active),
     prompt: promptNow,
-    send: () => {
+    send: async () => {
       const prompt = promptNow()
-      return prompt ? sendPrompt(prompt) : Promise.resolve(false)
+      return prompt ? (await sendNow(prompt)).sent : false
     },
-    pinCount: () => pins.length,
+    pinCount: () => present().length,
     clear,
     destroy() {
       setActive(false)
@@ -524,6 +700,7 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
       else if (frame) clearTimeout(frame)
       clearTimeout(copyLabelTimer)
       clearTimeout(sendLabelTimer)
+      capture?.stop()
       host.remove()
     },
   }

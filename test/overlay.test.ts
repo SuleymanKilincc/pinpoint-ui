@@ -111,3 +111,140 @@ test('Send hands the prompt to the pinpoint MCP server, and reports false when n
   assert.equal(await hidden.send(), false)
   hidden.destroy()
 })
+
+function hover(target: Element) {
+  target.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, composed: true }))
+}
+
+async function until(check: () => boolean, ms = 2000) {
+  const end = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+
+test('several pins: reorder them, keep them through a re-render, and leave out ones that are gone', () => {
+  const root = mount('<ul><li class="one">One</li><li class="two">Two</li><li class="three">Three</li></ul>')
+  const overlay = mountOverlay({ root, reactSource: false, active: true })
+  for (const item of Array.from(root.querySelectorAll('li'))) click(item)
+  assert.equal(overlay.pinCount(), 3)
+
+  const ups = panelOf().querySelectorAll<HTMLButtonElement>('button.up')
+  assert.equal(ups[0].disabled, true, 'the first pin cannot move up')
+  ups[2].click()
+  assert.match(overlay.prompt(), /\[1\] <li> "One"[\s\S]*\[2\] <li> "Three"[\s\S]*\[3\] <li> "Two"/)
+  assert.deepEqual(Array.from(panelOf().querySelectorAll('.num'), n => n.textContent), ['1', '2', '3'])
+
+  // React replaces the node on re-render: the pin follows its selector to the new one
+  const fresh = document.createElement('li')
+  fresh.className = 'one'
+  fresh.textContent = 'One again'
+  root.querySelector('li.one')!.replaceWith(fresh)
+  assert.match(overlay.prompt(), /\[1\] <li> "One again"/)
+
+  // An element that left the page drops out of the prompt, and the others are numbered without it
+  root.querySelector('li.two')!.remove()
+  assert.equal(overlay.pinCount(), 2)
+  assert.match(overlay.prompt(), /^Edit 2 UI elements/)
+  assert.doesNotMatch(overlay.prompt(), /"Two"/)
+  panelOf().querySelector<HTMLButtonElement>('button.ghost[aria-label="Türkçe"]')!.click()
+  assert.deepEqual(Array.from(panelOf().querySelectorAll('.num'), n => n.textContent), ['1', '2', '–'])
+  assert.match(panelOf().querySelector('.pin.gone .where')!.textContent!, /sayfada yok/)
+
+  // Removing a pin by its × button
+  panelOf().querySelectorAll<HTMLButtonElement>('button.remove')[0].click()
+  assert.equal(overlay.pinCount(), 1)
+  overlay.destroy()
+})
+
+test('↑ picks the parent of the hovered element, ↓ goes back, Enter pins it', () => {
+  const root = mount('<div class="card"><p class="body"><b>Hi</b> there</p></div>')
+  const overlay = mountOverlay({ root, reactSource: false, active: true })
+  hover(root.querySelector('b')!)
+  press({ key: 'ArrowUp', code: 'ArrowUp' })
+  press({ key: 'ArrowUp', code: 'ArrowUp' })
+  press({ key: 'ArrowUp', code: 'ArrowUp' }) // the root itself is never picked
+  press({ key: 'ArrowDown', code: 'ArrowDown' })
+  press({ key: 'Enter', code: 'Enter' })
+  assert.match(overlay.prompt(), /\[1\] <p> "Hi there"/)
+
+  // A click while a parent is picked acts on the parent: here it unpins it again
+  click(root.querySelector('b')!)
+  assert.equal(overlay.pinCount(), 0)
+
+  // In a note, plain arrows stay with the text
+  hover(root.querySelector('b')!)
+  click(root.querySelector('b')!)
+  const note = panelOf().querySelector('textarea')!
+  note.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', code: 'ArrowUp', bubbles: true, composed: true }))
+  note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, composed: true }))
+  assert.equal(overlay.pinCount(), 1)
+  assert.match(overlay.prompt(), /\[1\] <b> "Hi"/)
+  overlay.destroy()
+})
+
+test('screenshots: off by default, one image per pin when on, and a failed capture still sends the text', async () => {
+  const { PinStore } = await import('../mcp/src/store.ts')
+  const { createPinServer, listen } = await import('../mcp/src/http.ts')
+  const { ScreenshotError } = await import('../src/index.ts')
+  const store = new PinStore()
+  const server = createPinServer({ store })
+  const port = await listen(server, 0)
+  const root = mount('<button class="save">Save</button><button class="cancel">Cancel</button>')
+  let stopped = 0
+  let fail = false
+  const shot: number[] = []
+  const captureTab = async () => {
+    if (fail) throw new ScreenshotError('denied', 'Permission denied')
+    return {
+      live: true,
+      async shoot(_el: Element, pin: number) {
+        shot.push(pin)
+        return { pin, mimeType: 'image/png' as const, data: 'iVBORw0KGgo=', width: 136, height: 56 }
+      },
+      stop: () => stopped++,
+    }
+  }
+  const overlay = mountOverlay({ root, reactSource: false, active: true, agent: `http://127.0.0.1:${port}`, captureTab })
+  try {
+    click(root.querySelector('.save')!)
+    click(root.querySelector('.cancel')!)
+    const toggle = () => panelOf().querySelector<HTMLButtonElement>('button.shots')!
+    assert.equal(toggle().getAttribute('aria-pressed'), 'false')
+    assert.equal(await overlay.send(), true)
+    assert.equal((await store.take())[0].images, undefined, 'no images unless turned on')
+
+    toggle().click()
+    assert.equal(toggle().getAttribute('aria-pressed'), 'true')
+    assert.match(panelOf().querySelector('.stats')!.textContent!, /images ≈\d+ more/)
+    assert.equal(await overlay.send(), true)
+    const [batch] = await store.take()
+    assert.deepEqual(batch.images?.map(image => image.pin), [1, 2])
+    assert.deepEqual(shot, [1, 2])
+
+    // Turning them off stops sharing the tab
+    toggle().click()
+    assert.equal(stopped, 1)
+
+    toggle().click()
+    fail = true
+    const sendButton = panelOf().querySelector<HTMLButtonElement>('button.send')!
+    sendButton.click()
+    await until(() => sendButton.textContent !== 'Send')
+    assert.equal(sendButton.textContent, 'Sent · no images')
+    assert.match(sendButton.title, /not allowed/)
+    const [textOnly] = await store.take()
+    assert.equal(textOnly.images, undefined)
+    assert.equal(textOnly.count, 2)
+  } finally {
+    overlay.destroy()
+    server.close()
+  }
+
+  // Without a way to capture the tab (jsdom has no getDisplayMedia) there is no Images button
+  const plain = mountOverlay({ root, reactSource: false, active: true, agent: `http://127.0.0.1:${port}` })
+  click(root.querySelector('.save')!)
+  assert.equal(panelOf().querySelector('button.shots'), null)
+  plain.destroy()
+})
