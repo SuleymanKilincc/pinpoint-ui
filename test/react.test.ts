@@ -109,10 +109,21 @@ test('memo and forwardRef wrappers still give a name; no React means no source',
   const host = mount('<p>x</p><p>y</p>')
   const [inside, outside] = Array.from(host.querySelectorAll('p'))
   function Banner() {}
-  Object.assign(inside, { __reactFiber$abc: { type: 'p', return: { type: { $$typeof: 'memo', type: { render: Banner } }, return: null } } })
+  Object.assign(inside, { __reactFiber$abc: { type: 'p', _debugOwner: null, return: { type: { $$typeof: 'memo', type: { render: Banner } }, return: null } } })
   assert.deepEqual(reactSource(inside), { component: 'Banner' })
   assert.equal(reactSource(outside), undefined)
   assert.equal(snapshotPin(outside, host, '').source, undefined)
+})
+
+test('production builds get no source, not a minified component name', () => {
+  const host = mount('<h2>Title</h2>')
+  const heading = host.querySelector('h2')!
+  function _() {}
+  // A production fiber: no _debugOwner, _debugSource or _debugStack, and a minified name
+  Object.assign(heading, { __reactFiber$abc: { type: 'h2', return: { type: _, return: null } } })
+  assert.equal(reactSource(heading), undefined)
+  assert.deepEqual(reactSourceChain(heading), [])
+  assert.equal(snapshotPin(heading, host, '').source, undefined)
 })
 
 test('stack frames: React and packages are skipped; bundle chunks are marked compiled', () => {
