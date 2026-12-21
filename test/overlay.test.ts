@@ -139,9 +139,11 @@ test('several pins: reorder them, keep them through a re-render, and leave out o
   // React replaces the node on re-render: the pin follows its selector to the new one
   const fresh = document.createElement('li')
   fresh.className = 'one'
-  fresh.textContent = 'One again'
+  fresh.textContent = 'One'
+  fresh.setAttribute('data-new', '')
   root.querySelector('li.one')!.replaceWith(fresh)
-  assert.match(overlay.prompt(), /\[1\] <li> "One again"/)
+  assert.equal(overlay.pinCount(), 3)
+  assert.match(overlay.prompt(), /\[1\] <li> "One"/)
 
   // An element that left the page drops out of the prompt, and the others are numbered without it
   root.querySelector('li.two')!.remove()
@@ -314,6 +316,58 @@ test('screenshots: too many are trimmed, a refused send goes again as text, and 
     release!()
     assert.equal(await sending, true)
     assert.equal(stopped, 2, 'Images off stopped the first share, and the late one was stopped as it arrived')
+  } finally {
+    overlay.destroy()
+    ;(window as unknown as { fetch: unknown }).fetch = realFetch
+  }
+})
+
+test('a node found again must look like the pinned one, and its parent too when siblings are counted', () => {
+  const root = mount('<section><div class="card"><button class="buy">Buy</button></div><div class="card"><button class="buy">Buy</button><span>B</span></div><div class="card"><button class="buy">Buy</button><span>C</span></div></section>')
+  const overlay = mountOverlay({ root, reactSource: false, active: true })
+  click(root.querySelectorAll('button')[1])
+  const selector = /selector: (.+)/.exec(overlay.prompt())![1]
+  assert.match(selector, /:nth-of-type\(2\) > button\.buy$/)
+  // Card B goes: card C's identical button now matches the selector, but its card reads differently
+  root.querySelectorAll('.card')[1].remove()
+  assert.equal(overlay.pinCount(), 0)
+  overlay.destroy()
+
+  const again = mount('<p><a class="link">Docs</a></p>')
+  const other = mountOverlay({ root: again, reactSource: false, active: true })
+  click(again.querySelector('a')!)
+  // Re-rendered with other text: not assumed to be the same element
+  again.querySelector('p')!.innerHTML = '<a class="link">Blog</a>'
+  assert.equal(other.pinCount(), 0)
+  other.destroy()
+})
+
+test('screenshots: a shot that finishes after Images is turned off is not sent', async () => {
+  const root = mount('<button class="go">Go</button>')
+  const bodies: { images?: unknown[] }[] = []
+  const realFetch = window.fetch
+  ;(window as unknown as { fetch: unknown }).fetch = async (_url: string, init: { body: string }) => {
+    bodies.push(JSON.parse(init.body))
+    return { ok: true } as Response
+  }
+  let finish: (() => void) | undefined
+  const capture = {
+    live: true,
+    shoot: (_el: Element, pin: number) =>
+      new Promise<{ pin: number; mimeType: 'image/png'; data: string; width: number; height: number }>(resolve => {
+        finish = () => resolve({ pin, mimeType: 'image/png', data: 'iVBORw0KGgo=', width: 10, height: 10 })
+      }),
+    stop: () => undefined,
+  }
+  const overlay = mountOverlay({ root, reactSource: false, active: true, screenshots: true, captureTab: async () => capture })
+  try {
+    click(root.querySelector('.go')!)
+    const sending = overlay.send()
+    await until(() => finish !== undefined)
+    panelOf().querySelector<HTMLButtonElement>('button.shots')!.click()
+    finish!()
+    assert.equal(await sending, true)
+    assert.equal(bodies.at(-1)!.images, undefined, 'only the text went')
   } finally {
     overlay.destroy()
     ;(window as unknown as { fetch: unknown }).fetch = realFetch

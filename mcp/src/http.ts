@@ -24,7 +24,7 @@ export function isImageData(data: string, mimeType: string): boolean {
   const bytes = Buffer.from(data, 'base64')
   // Node ignores bad padding and stray bits; encoding back must give the same text
   if (bytes.toString('base64') !== data) return false
-  return SIGNATURES[mimeType]?.(bytes) ?? false
+  return Object.hasOwn(SIGNATURES, mimeType) && SIGNATURES[mimeType](bytes)
 }
 export const MAX_WAIT_MS = 600_000
 const NAME = 'pinpoint-ui-mcp'
@@ -81,7 +81,7 @@ function parseImages(value: unknown): PinImage[] | undefined {
   const images = value.map((item, index): PinImage => {
     const image = (item ?? {}) as Record<string, unknown>
     const where = `images[${index}]`
-    if (typeof image.mimeType !== 'string' || !(image.mimeType in SIGNATURES)) throw new HttpError(400, `${where}.mimeType must be image/webp, image/png or image/jpeg`)
+    if (typeof image.mimeType !== 'string' || !Object.hasOwn(SIGNATURES, image.mimeType)) throw new HttpError(400, `${where}.mimeType must be image/webp, image/png or image/jpeg`)
     if (typeof image.data !== 'string' || !image.data || image.data.length > MAX_IMAGE_BASE64 || !isImageData(image.data, image.mimeType)) {
       throw new HttpError(400, `${where}.data must be a base64 ${image.mimeType} image, at most ${MAX_IMAGE_BASE64} characters`)
     }

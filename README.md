@@ -26,7 +26,7 @@ claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 
 Version 0.1.2, early. What is and isn't proven yet:
 
-- **Tested:** 47 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
+- **Tested:** 49 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
 - **Tried in a real browser:** the script-tag build in Chromium on a deployed Next.js production site: pin mode, pins, notes and the token count work, and it showed that production builds gave a minified component name, which 0.1.2 no longer adds.
 - **Not tested yet:** the overlay against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button has not been tried from a real browser yet either.
 - **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
@@ -91,7 +91,7 @@ Press **Alt+Shift+P** (⌥⇧P on a Mac) in your running app, click the elements
 
 - **↑** picks the parent of the element under the pointer (a card instead of its title), **↓** goes back, **Enter** or a click pins it. While you type a note, use **Alt+↑ / Alt+↓**.
 - **↑** next to a pin moves it up in the prompt; **×** removes it.
-- When your app re-renders and replaces a pinned element, the pin finds the new one by its selector, if that selector names it (a class, an id, an attribute) rather than only counting siblings. A pin whose element has left the page is crossed out and left out of the prompt until it comes back; the markers and the panel follow re-renders by themselves.
+- When your app re-renders and replaces a pinned element, the pin finds the new one by its selector, if the selector names the element itself (a class, an id, an attribute, not only its place among siblings) and the new one has the same tag, classes and text. When the selector counts siblings higher up, the parent has to read the same too, so a removed card never hands its pin to the next card's identical button. A pin whose element has left the page is crossed out and left out of the prompt until it comes back; the markers and the panel follow re-renders by themselves.
 
 The overlay sits in its own shadow root, so your CSS does not touch it and it never shows up in your markup or selectors. The script-tag build is 32 KB minified, 13 KB gzipped.
 

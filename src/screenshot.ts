@@ -104,7 +104,7 @@ export function estimateImageTokens(rect: Box, viewport: { width: number; height
   return plan ? imageTokens(plan.width, plan.height) : 0
 }
 
-export type ScreenshotProblem = 'unsupported' | 'denied' | 'wrong-surface' | 'too-big' | 'failed'
+export type ScreenshotProblem = 'unsupported' | 'denied' | 'wrong-surface' | 'too-big' | 'refused' | 'failed'
 
 export class ScreenshotError extends Error {
   readonly problem: ScreenshotProblem
@@ -190,12 +190,19 @@ async function setUp(view: Window & typeof globalThis, stream: MediaStream, hand
     video.muted = true
     video.playsInline = true
     video.srcObject = stream
-    await video.play()
-    if (!video.videoWidth) {
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new ScreenshotError('failed', 'The shared tab sent no picture')), 3000)
-        video.addEventListener('loadedmetadata', () => (clearTimeout(timer), resolve(undefined)), { once: true })
-      })
+    // play() and the first frame both wait on the stream: give the two together 3 seconds
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ScreenshotError('failed', 'The shared tab sent no picture')), 3000)
+    })
+    const ready = (async () => {
+      await video.play()
+      if (!video.videoWidth) await new Promise(resolve => video.addEventListener('loadedmetadata', resolve, { once: true }))
+    })()
+    try {
+      await Promise.race([ready, timeout])
+    } finally {
+      clearTimeout(timer)
     }
   } catch (error) {
     // Never leave the tab shared when nothing will use it

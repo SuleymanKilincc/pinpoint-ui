@@ -193,6 +193,7 @@ test('HTTP: screenshots are checked before they are stored', async () => {
     assert.equal((await post({ ...batch('x'), images: [{ ...image(1), data: 'ab=' }] })).status, 400, 'bad padding')
     assert.equal((await post({ ...batch('x'), images: [{ ...image(1), mimeType: 'image/jpeg' }] })).status, 400, 'PNG bytes called JPEG')
     assert.equal((await post({ ...batch('x'), images: [{ ...image(1), data: 'aGVsbG8gd29ybGQh' }] })).status, 400, 'base64 that is not an image')
+    assert.equal((await post({ ...batch('x'), images: [{ ...image(1), mimeType: 'toString' }] })).status, 400, 'an inherited name is not a type')
     assert.equal((await post({ ...batch('x'), images: Array.from({ length: MAX_IMAGES + 1 }, (_, i) => image(i + 1)) })).status, 400)
     assert.equal((await post({ ...batch('x'), images: [{ ...image(1), data: 'A'.repeat(MAX_IMAGE_BASE64 + 4) }] })).status, 400)
     assert.equal(store.size, 0)
