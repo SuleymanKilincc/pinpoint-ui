@@ -13,7 +13,7 @@ claude mcp list   # pinpoint: … Connected
 
 For other MCP clients the command is `npx -y pinpoint-ui-mcp` over stdio. Then load the overlay in your app as the [pinpoint-ui README](https://github.com/SuleymanKilincc/pinpoint-ui#install) shows.
 
-Before it is on npm, build it from a clone of pinpoint-ui (`npm install && npm run build:mcp`) and use `node /absolute/path/to/pinpoint-ui/mcp/dist/cli.js` as the command.
+To run it from a clone of pinpoint-ui instead, build it (`npm install && npm run build:mcp`) and use `node /absolute/path/to/pinpoint-ui/mcp/dist/cli.js` as the command.
 
 ## Use
 
