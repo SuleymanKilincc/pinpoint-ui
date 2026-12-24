@@ -71,7 +71,7 @@ test('the panel switches to Turkish and the prompt follows', () => {
   const root = mount('<button>Kaydet</button>')
   const overlay = mountOverlay({ root, reactSource: false, active: true, language: 'tr' })
   click(root.querySelector('button')!)
-  assert.match(overlay.prompt(), /^Bu HTML \+ Tailwind CSS sayfasında 1 arayüz öğesini/)
+  assert.match(overlay.prompt(), /^Bu HTML sayfasında 1 arayüz öğesini/)
   assert.match(panelOf().querySelector('.stats')!.textContent!, /token · sayfa kodundan %\d+ az/)
   overlay.destroy()
 })

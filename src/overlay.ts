@@ -435,11 +435,15 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
     const scrolled = new Map<Element | Window, [number, number]>([[view, [view.scrollX, view.scrollY]]])
     // The highlight, the numbers and the panel stay out of the pictures
     layer.style.visibility = 'hidden'
+    const now = () => view.performance?.now() ?? Date.now()
+    // Frames captured before this still show the overlay
+    const hidden = now()
     const images: PinImage[] = []
     try {
       for (const [index, pin] of shown.entries()) {
         const target = live(pin)
         if (!target) continue
+        let after = hidden
         const rect = target.getBoundingClientRect()
         if (rect.top < 0 || rect.left < 0 || rect.bottom > view.innerHeight || rect.right > view.innerWidth) {
           for (let box = target.parentElement; box; box = box.parentElement) {
@@ -448,8 +452,10 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
             }
           }
           target.scrollIntoView?.({ block: 'center', inline: 'center' })
+          // The frame must show the page after the scroll, unless nothing could scroll
+          after = now()
         }
-        const image = await current.shoot(target, index + 1)
+        const image = await current.shoot(target, index + 1, { after, orAfter: hidden })
         stillOn()
         if (image) images.push(image)
       }

@@ -41,6 +41,19 @@ export interface CropOptions {
   maxSide?: number
 }
 
+export interface ShotOptions extends CropOptions {
+  /**
+   * A `performance.now()` time: only a frame the browser captured after it is used, so the shot
+   * cannot show the page as it was before the overlay hid itself. Default: when shoot is called.
+   */
+  after?: number
+  /**
+   * When no frame newer than `after` comes within a second (the page did not change, so the
+   * browser sent none), a frame captured after this earlier time is still right.
+   */
+  orAfter?: number
+}
+
 export const DEFAULT_PADDING = 8
 export const DEFAULT_MAX_SIDE = 800
 /** What the pinpoint MCP server takes per send; the overlay leaves out what would go past it */
@@ -99,7 +112,10 @@ export function planCrop(rect: Box, viewport: { width: number; height: number },
 /** What an element's screenshot will cost, from its box alone (before anything is captured) */
 export function estimateImageTokens(rect: Box, viewport: { width: number; height: number }, options: CropOptions = {}): number {
   // Off-screen elements are scrolled into view first, so measure them as if they were at 0,0
-  const onScreen = { ...rect, left: Math.max(0, Math.min(rect.left, viewport.width - rect.width)), top: Math.max(0, Math.min(rect.top, viewport.height - rect.height)) }
+  // Copied field by field: a DOMRect keeps width and height on its prototype, so spreading it
+  // (`{ ...rect }`) loses them and the estimate reads NaN in a real browser
+  const { width, height } = rect
+  const onScreen = { width, height, left: Math.max(0, Math.min(rect.left, viewport.width - width)), top: Math.max(0, Math.min(rect.top, viewport.height - height)) }
   const plan = planCrop(onScreen, viewport, viewport, options)
   return plan ? imageTokens(plan.width, plan.height) : 0
 }
@@ -122,8 +138,8 @@ export function canCaptureTab(view: Window): boolean {
 export interface TabCapture {
   /** False once the user stopped sharing (the browser's "Stop sharing" button) */
   readonly live: boolean
-  /** Waits for a frame painted after now, then crops `el` out of it */
-  shoot(el: Element, pin: number, options?: CropOptions): Promise<PinImage | undefined>
+  /** Waits for a frame captured after `options.after` (default: now), then crops `el` out of it */
+  shoot(el: Element, pin: number, options?: ShotOptions): Promise<PinImage | undefined>
   stop(): void
 }
 
@@ -213,16 +229,36 @@ async function setUp(view: Window & typeof globalThis, stream: MediaStream, hand
   let live = true
   track.addEventListener('ended', () => (live = false))
 
-  /** Resolves on the next frame the stream delivers, or after a short wait when the page is still */
-  const nextFrame = () =>
-    new Promise<void>(resolve => {
-      const timer = setTimeout(resolve, 200)
-      const rvfc = (video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback
-      rvfc?.call(video, () => {
-        clearTimeout(timer)
-        resolve()
-      })
-    })
+  // When the browser says when each frame was captured (Chrome does), keep the newest one's time.
+  // A tab capture sends frames only when the page changes, so the newest frame can be from before
+  // the overlay hid itself: a real Chrome sent such a frame, markers and all, in 2 of 12 tries.
+  type FrameInfo = { captureTime?: number }
+  const rvfc = (video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, info: FrameInfo) => void) => number }).requestVideoFrameCallback
+  let newest: number | undefined
+  let frames = 0
+  const watch = (_now: number, info: FrameInfo) => {
+    frames++
+    if (typeof info?.captureTime === 'number') newest = info.captureTime
+    if (live) rvfc?.call(video, watch)
+  }
+  rvfc?.call(video, watch)
+  const now = () => view.performance?.now() ?? Date.now()
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+  /** Waits until the video shows a frame captured after `after` */
+  async function frameAfter(after: number, orAfter: number | undefined): Promise<void> {
+    const start = frames
+    const deadline = now() + 1000
+    while (now() < deadline) {
+      if (newest === undefined ? frames > start : newest >= after) return
+      // Without capture times (Firefox, Safari) one new frame or a short wait has to do
+      if (newest === undefined && now() > deadline - 800) return
+      await sleep(16)
+    }
+    if (newest !== undefined && newest < (orAfter ?? after)) {
+      throw new ScreenshotError('failed', 'The shared tab sent no picture taken after the overlay hid itself')
+    }
+  }
 
   const capture: TabCapture = {
     get live() {
@@ -230,9 +266,10 @@ async function setUp(view: Window & typeof globalThis, stream: MediaStream, hand
     },
     async shoot(el, pin, options) {
       if (!live) throw new ScreenshotError('failed', 'Tab sharing stopped')
+      const after = options?.after ?? now()
       await nextPaint(view)
       await nextPaint(view)
-      await nextFrame()
+      await frameAfter(after, options?.orAfter)
       const viewport = { width: view.innerWidth, height: view.innerHeight }
       const frame = { width: video.videoWidth, height: video.videoHeight }
       // Another tab of a different size was shared, or the user switched tabs in the browser's

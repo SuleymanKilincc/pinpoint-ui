@@ -42,6 +42,26 @@ test('the estimate measures an off-screen element as if it were scrolled into vi
   assert.equal(below, visible)
 })
 
+test('the estimate reads a real DOMRect, whose width and height live on its prototype', () => {
+  // A browser's getBoundingClientRect() result: spreading it loses width and height, which made
+  // the panel show "images ≈NaN more" in Chrome
+  class Rect {
+    left: number
+    top: number
+    #size: [number, number]
+    constructor(left: number, top: number, width: number, height: number) {
+      this.left = left
+      this.top = top
+      this.#size = [width, height]
+    }
+    get width() { return this.#size[0] }
+    get height() { return this.#size[1] }
+  }
+  const viewport = { width: 1280, height: 800 }
+  assert.equal(estimateImageTokens(new Rect(100, 100, 120, 40), viewport), imageTokens(136, 56))
+  assert.equal(estimateImageTokens(new Rect(100, 3000, 120, 40), viewport), imageTokens(136, 56))
+})
+
 test('screenshots past the server\'s limits are left out, so the text is never refused with them', () => {
   const shot = (pin: number, size = 100) => ({ pin, mimeType: 'image/webp' as const, data: 'A'.repeat(size), width: 10, height: 10 })
   const many = fitImages(Array.from({ length: MAX_IMAGES + 3 }, (_, i) => shot(i + 1)))

@@ -87,7 +87,8 @@ test('the prompt gets a source line with the component', async () => {
   const button = root.querySelector('button.buy')!
   const source = await resolveReactSource(button, readLocal)
   const prompt = buildPrompt([snapshotPin(button, root, 'Make it green', source)], 'en')
-  assert.match(prompt, /in this React \+ Tailwind CSS app/)
+  // The fixture uses plain class names, so the prompt does not call the app a Tailwind one
+  assert.match(prompt, /^Edit 1 UI element in this React app\./)
   assert.match(prompt, new RegExp(`source: .*test/fixtures/App\\.tsx:${lineOf('className="buy"')} \\(PricingCard\\)`))
 })
 
@@ -163,4 +164,66 @@ test('index source maps (sections, as Turbopack writes them) are followed', asyn
   const shifted = originalPosition(sectioned, 105, 10, pathToFileURL(outfile).href)
   assert.ok(plain)
   assert.deepEqual(shifted, plain)
+})
+
+test('Next.js server components: the replayed server frame is mapped through Next.js\'s source-map endpoint', async () => {
+  // What React 19 records in the browser for an <h1> a server component wrote, as seen in a real
+  // Next.js 16 dev server (Turbopack): the frame points at the server chunk on the dev machine
+  const chunk = 'file:///home/me/app/.next/dev/server/chunks/ssr/%5Broot-of-the-server%5D__0io7bplwvj7bf._.js'
+  const stack = [
+    'Error: react-stack-top-frame',
+    '    at fakeJSXCallSite (http://localhost:3000/_next/static/chunks/node_modules_next_dist_compiled_react-server-dom-turbopack_164kp-67asdr9._.js:2110:21)',
+    `    at Home (about://React/Prerender/${chunk}?4:49:264)`,
+    '    at Object.react_stack_bottom_frame (http://localhost:3000/_next/static/chunks/node_modules_next_dist_compiled_react-server-dom-turbopack_164kp-67asdr9._.js:2881:93)',
+  ].join('\n')
+  assert.deepEqual(appFrame(stack), { file: chunk, line: 49, column: 264 })
+  assert.equal(appFrame(stack.replace('about://React/Prerender/', 'rsc://React/Server/'))?.file, chunk)
+
+  const host = mount('<h1 id="title">Pinpoint</h1>')
+  const heading = host.querySelector('h1')!
+  Object.assign(heading, { __reactFiber$n: { type: 'h1', _debugStack: { stack }, _debugOwner: { name: 'Home' } } })
+  // Without a map the server chunk is not a place to send anyone: the name only
+  assert.deepEqual(reactSource(heading), { component: 'Home' })
+
+  // Line 49 of the chunk is line 6 of app/page.tsx; Next.js serves the map on the page's origin
+  const mappings = `${';'.repeat(48)}AAKA`
+  const asked: string[] = []
+  const fetchText: FetchText = async url => {
+    asked.push(url)
+    if (url === `/__nextjs_source-map?filename=${encodeURIComponent(chunk)}`) {
+      return JSON.stringify({ version: 3, sections: [{ offset: { line: 0, column: 0 }, map: { version: 3, sources: ['file:///home/me/app/app/page.tsx'], mappings } }] })
+    }
+    return undefined
+  }
+  const source = await resolveReactSource(heading, fetchText)
+  assert.equal(formatSource(source), '/home/me/app/app/page.tsx:6 (Home)')
+  assert.equal(asked[0], chunk)
+})
+
+test('Windows paths lose the slash before the drive letter', () => {
+  assert.equal(cleanPath('file:///C:/Users/me/app/app/page.tsx'), 'C:/Users/me/app/app/page.tsx')
+})
+
+test('Next.js with webpack: the bracketed module URL is read whole and mapped through the dev server', async () => {
+  // As a real Next.js 16 dev server with --webpack records it: the line counts in webpack's
+  // transformed module, so without its map only the component name is safe to give
+  const stack = [
+    'Error: react-stack-top-frame',
+    '    at exports.jsxDEV (webpack-internal:///(app-pages-browser)/./node_modules/next/dist/compiled/react/cjs/react-jsx-dev-runtime.development.js:333:29)',
+    '    at Counter (webpack-internal:///(app-pages-browser)/./app/counter.tsx:14:87)',
+    '    at Object.react_stack_bottom_frame (webpack-internal:///(app-pages-browser)/./node_modules/next/dist/compiled/react-dom/cjs/react-dom-client.development.js:28657:20)',
+  ].join('\n')
+  const module = 'webpack-internal:///(app-pages-browser)/./app/counter.tsx'
+  assert.deepEqual(appFrame(stack), { file: module, line: 14, column: 87 })
+
+  const host = mount('<button id="counter">Clicked 0 times</button>')
+  const button = host.querySelector('button')!
+  function Counter() {}
+  Object.assign(button, { __reactFiber$w: { type: 'button', _debugStack: { stack }, _debugOwner: { type: Counter, return: null } } })
+  assert.deepEqual(reactSource(button), { component: 'Counter' })
+
+  // Generated line 14 is line 7 of the file
+  const map = { version: 3, sources: ['webpack://./app/counter.tsx'], mappings: `${';'.repeat(13)}AAMA` }
+  const fetchText: FetchText = async url => (url === `/__nextjs_source-map?filename=${encodeURIComponent(module)}` ? JSON.stringify(map) : undefined)
+  assert.equal(formatSource(await resolveReactSource(button, fetchText)), 'app/counter.tsx:7 (Counter)')
 })
