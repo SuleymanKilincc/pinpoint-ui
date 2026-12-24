@@ -78,10 +78,26 @@ function nearestComponentName(fiber: Fiber): string | undefined {
 }
 
 const FRAME = /((?:[a-z][a-z0-9+.-]*:\/\/\/?|\/)[^\s()@]*?):(\d+):(\d+)\)?\s*$/i
+// Chrome's `at Name (url:line:col)`, where the URL itself may hold brackets, as webpack's
+// `webpack-internal:///(app-pages-browser)/./app/page.tsx` does
+const FRAME_IN_BRACKETS = /\(((?:[a-z][a-z0-9+.-]*:\/\/\/?|\/)\S*?):(\d+):(\d+)\)\s*$/i
 // Frames inside React itself or in packages: skipped when looking for the app's own line
 const LIBRARY = /(^|\/)node_modules\/|\/\.vite\/deps\/|react-jsx-dev-runtime|react-dom|\/react\/cjs\//
-// Build output rather than a source file: needs a source map to mean anything to a person
-const COMPILED = /\/_next\/static\/|\/static\/chunks\/|\/assets\/[^/]+-[\w-]{6,}\.js|\.bundle\.js|\/dist\//
+// Build output rather than a source file: needs a source map to mean anything to a person.
+// `/.next/` covers the server chunks that Next.js's server components run from;
+// `webpack-internal:` lines count in webpack's transformed module code, not in the file.
+const COMPILED = /^webpack-internal:|\/_next\/static\/|\/static\/chunks\/|\/\.next\/|\/assets\/[^/]+-[\w-]{6,}\.js|\.bundle\.js|\/dist\//
+// A server component's frame, replayed in the browser by React under a made-up URL:
+// `about://React/Prerender/file:///app/.next/server/chunks/ssr/x.js?4` (React 19.2+) or
+// `rsc://React/Server/file:///…?4` (earlier). The real file is the part after the environment
+// name, without React's `?n` counter.
+const SERVER_FRAME = /^(?:about|rsc):\/\/React\/[^/]+\/(.+?)(?:\?\d+)?$/
+
+/** The file a server component's replayed frame really points at; other files stay as they are */
+export function serverFile(file: string): string {
+  const match = file.match(SERVER_FRAME)
+  return match ? match[1] : file
+}
 
 export interface StackFrame {
   file: string
@@ -97,9 +113,10 @@ export function appFrame(stack: string): StackFrame | undefined {
   const skip = lines[0].includes('react-stack-top-frame') ? 2 : 1
   for (const raw of lines.slice(skip)) {
     if (raw.includes('react_stack_bottom_frame')) break
-    const match = raw.match(FRAME)
+    const match = raw.match(FRAME_IN_BRACKETS) ?? raw.match(FRAME)
     if (!match) continue
-    const [, file, line, column] = match
+    const [, frameFile, line, column] = match
+    const file = serverFile(frameFile)
     if (LIBRARY.test(file)) continue
     return { file, line: Number(line), column: Number(column) }
   }
@@ -110,7 +127,8 @@ export function appFrame(stack: string): StackFrame | undefined {
  * A readable path for a file the runtime reports:
  * `http://localhost:5173/src/App.tsx?t=17` → `src/App.tsx`,
  * `webpack-internal:///(app-pages-browser)/./app/page.tsx` → `app/page.tsx`,
- * `file:///home/me/app/src/App.tsx` → `/home/me/app/src/App.tsx`.
+ * `file:///home/me/app/src/App.tsx` → `/home/me/app/src/App.tsx`,
+ * `file:///C:/Users/me/app/page.tsx` → `C:/Users/me/app/page.tsx`.
  */
 export function cleanPath(file: string): string {
   let path = file.replace(/[?#].*$/, '')
@@ -120,6 +138,8 @@ export function cleanPath(file: string): string {
   path = path.replace(/^file:\/\//, '')
   path = path.replace(/^[a-z]+:\/\/[^/]+\//i, '')
   path = path.replace(/^@fs\//, '/')
+  // file:///C:/Users/me/app.tsx → C:/Users/me/app.tsx, not /C:/…
+  path = path.replace(/^\/([a-z]:\/)/i, '$1')
   try {
     path = decodeURIComponent(path)
   } catch {

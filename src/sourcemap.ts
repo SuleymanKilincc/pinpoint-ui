@@ -135,7 +135,7 @@ export function loadSourceMap(scriptUrl: string, fetchText: FetchText): Promise<
   if (!pending) {
     pending = (async () => {
       const script = await fetchText(scriptUrl)
-      if (script === undefined) return undefined
+      if (script === undefined) return /^https?:/i.test(scriptUrl) ? undefined : devServerMap(scriptUrl, fetchText)
       const comments = Array.from(script.matchAll(MAP_COMMENT))
       const reference = comments.length ? comments[comments.length - 1][1] : undefined
       let text: string | undefined
@@ -146,16 +146,31 @@ export function loadSourceMap(scriptUrl: string, fetchText: FetchText): Promise<
         url = reference ? new URL(reference, scriptUrl).href : `${scriptUrl}.map`
         text = await fetchText(url)
       }
-      if (!text) return undefined
-      try {
-        return { map: JSON.parse(text) as RawMap, url }
-      } catch {
-        return undefined
-      }
+      return parseMap(text, url)
     })().catch(() => undefined)
     maps.set(scriptUrl, pending)
   }
   return pending
+}
+
+function parseMap(text: string | undefined, url: string): { map: RawMap; url: string } | undefined {
+  if (!text) return undefined
+  try {
+    return { map: JSON.parse(text) as RawMap, url }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The source map of a script the page cannot read itself: the server chunk a Next.js server
+ * component ran from (`file:///…/.next/server/…`), or a module webpack evaluated in the page
+ * (`webpack-internal:///…`). Next.js's dev server hands these out on the page's own origin at
+ * `/__nextjs_source-map`, where its error overlay reads them. Other dev servers answer 404, and
+ * then there is no map.
+ */
+function devServerMap(scriptUrl: string, fetchText: FetchText): Promise<{ map: RawMap; url: string } | undefined> {
+  return fetchText(`/__nextjs_source-map?filename=${encodeURIComponent(scriptUrl)}`).then(text => parseMap(text, scriptUrl))
 }
 
 /** Forgets every source map read so far, e.g. after the dev server rebuilt */

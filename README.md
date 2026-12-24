@@ -24,11 +24,11 @@ claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 
 ## Status
 
-Version 0.1.3, early. What is and isn't proven yet:
+Version 0.1.4, early. What is and isn't proven yet:
 
-- **Tested:** 49 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
-- **Tried in a real browser:** the script-tag build in Chromium on a deployed Next.js production site: pin mode, pins, notes and the token count work, and it showed that production builds gave a minified component name, which 0.1.2 and later no longer add.
-- **Not tested yet:** the overlay against Vite's and Next.js's dev servers, and in Firefox or Safari. File names and source maps there may differ, so the `source:` line may need fixes. The Send button has not been tried from a real browser yet either.
+- **Tested:** 56 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
+- **Tried in a real browser (Chromium 158, headless):** the overlay from npm on a Vite 8 dev server and a Next.js 16 dev server, with Turbopack and with webpack. The `source:` line gave the right file and line for client components, for Next.js server components and on Vite. Send reached the published `pinpoint-ui-mcp` and the pins read back over stdio the way Claude Code reads them; with Images on, each pin came back as a cropped picture without the overlay in it, also for a pin that had to be scrolled into view. With no server running, the button said *Not sent · copied*.
+- **Not tested yet:** Firefox and Safari, headed Chrome on Windows and macOS, and a real Claude Code session reading the pins (the test spoke the same MCP protocol over stdio).
 - **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
 
 Bug reports with the framework, browser and the prompt you got are the most useful thing right now.
@@ -93,7 +93,7 @@ Press **Alt+Shift+P** (⌥⇧P on a Mac) in your running app, click the elements
 - **↑** next to a pin moves it up in the prompt; **×** removes it.
 - When your app re-renders and replaces a pinned element, the pin finds the new one by its selector, if the selector names the element itself (a class, an id, an attribute, not only its place among siblings) and the new one has the same tag, classes and text. When the selector counts siblings higher up, the parent has to read the same too, so a removed card never hands its pin to the next card's identical button. A pin whose element has left the page is crossed out and left out of the prompt until it comes back; the markers and the panel follow re-renders by themselves.
 
-The overlay sits in its own shadow root, so your CSS does not touch it and it never shows up in your markup or selectors. The script-tag build is 32 KB minified, 13 KB gzipped.
+The overlay sits in its own shadow root, so your CSS does not touch it and it never shows up in your markup or selectors. The script-tag build is 36 KB minified, 15 KB gzipped.
 
 How to load it in Next.js, Vite or a plain page is under [Install](#install).
 
@@ -109,6 +109,7 @@ const overlay = mountOverlay({
   onCopy: prompt => console.log(prompt),
   agent: 'http://127.0.0.1:7337', // where Send posts pins (the MCP server); false hides the button
   screenshots: false,        // true: Send also attaches a screenshot of each pin (see below)
+  tailwind: true,            // left out: read from the page's styles
 })
 overlay.toggle()             // also: setActive, prompt(), send(), pinCount(), clear(), destroy()
 ```
@@ -123,7 +124,7 @@ Copy and paste is the slow step, so the overlay has a **Send** button. It posts 
 claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 ```
 
-Check it with `claude mcp list`; it should say `pinpoint: … Connected`. Other MCP clients work the same way: the command is `npx -y pinpoint-ui-mcp` over stdio. It needs Node 18.17 or newer. Before the package is on npm, build it from a clone instead (`npm install && npm run build:mcp`) and use `node /absolute/path/to/pinpoint-ui/mcp/dist/cli.js` as the command.
+Check it with `claude mcp list`; it should say `pinpoint: … Connected`. Other MCP clients work the same way: the command is `npx -y pinpoint-ui-mcp` over stdio. It needs Node 18.17 or newer. To run it from a clone instead, build it (`npm install && npm run build:mcp`) and use `node /absolute/path/to/pinpoint-ui/mcp/dist/cli.js` as the command.
 
 **2. Pin and send.** In your app press **Alt+Shift+P**, click the elements, write the notes and press **Send**. The button shows *Sent*. If no server answers, it copies the prompt instead and says *Not sent · copied*, so nothing is lost.
 
@@ -163,7 +164,7 @@ So a button's picture costs less than its `styles:` line, while a big section co
 - Send only. Copy stays text, since a clipboard prompt cannot carry images.
 - Share **this tab**. In Chrome the page labels itself (Capture Handle), so another tab, a window or the screen is refused and the text goes alone (the button says *Sent · no images*). Firefox and Safari have no such label, so there pinpoint-ui can only check that the shared picture has this page's shape: choose this tab in the picker. The text also goes alone if you decline sharing, your browser has no `getDisplayMedia` (most mobile browsers), or the server refuses the images.
 - The server takes PNG, JPEG and WebP only (checked by their first bytes), at most 12 images of 512 KB each per send, and keeps images for the 5 newest sends. The overlay leaves out what would go past that and says so, rather than lose the text.
-- Not yet tried in a real browser: the cropping maths and the whole send path are tested in jsdom and Node, but no frame from a real shared tab has been cropped yet. Chrome is the target (it offers this tab first); Firefox and Safari let you pick the tab yourself.
+- A tab share sends a new frame only when the page changes, so each shot waits (up to a second) for a frame Chrome captured after the overlay hid itself. If none comes, the text goes alone (*Sent · no images*) rather than a picture with the overlay's numbers in it. A pin that had to be scrolled into view waits for a frame taken after the scroll. In Chromium, 52 of 54 sends carried clean pictures and 2 went as text alone; none showed the numbers. Chrome is the target (it offers this tab first); Firefox and Safari let you pick the tab yourself and are not tried yet.
 
 **Safety.** The server listens on `127.0.0.1:7337` only. It takes pins only from pages served from your own machine (`localhost`, `127.0.0.1`, `[::1]`, `*.localhost`), checks the `Host` header against DNS rebinding, and lets no web page read or clear pins. So a website you visit cannot put text into your agent's context. To send from a dev server on your LAN address, list it: `PINPOINT_ALLOWED_ORIGINS=http://192.168.1.20:5173`.
 
@@ -175,9 +176,10 @@ In a React development build, every pin gets a `source:` line: the file and line
 
 - **React 16–18:** read from the `_debugSource` the JSX dev transform adds. Paths are absolute, as the transform writes them.
 - **React 19:** React no longer keeps `_debugSource`, so pinpoint-ui reads the stack React records for each element and maps it back through the dev server's source map, read with `fetch` from the same origin only. Nothing is fetched from anywhere else.
+- **Next.js server components and webpack:** a server component runs on the dev machine, and with webpack each module runs from code the page cannot read, so neither has a map the page can fetch. Next.js's dev server hands these maps out on the page's own origin (`/__nextjs_source-map`, which its error overlay uses), and pinpoint-ui reads them there. Next.js writes these paths in full (`/home/you/app/app/page.tsx`).
 - **Fallback:** if there is no source map, or the only location is a bundle chunk, the prompt says `component: Name` without a file. Production builds and non-React pages get no source line at all.
 
-Tested with React 19.3 in jsdom (esbuild dev build with source maps, including a library component). Not yet tested in a real browser against Vite's or Next.js's dev server, where file names and source maps may differ.
+Tried in Chromium with React 19.3 on a Vite 8 dev server (`src/App.tsx:24 (App)`) and a Next.js 16 dev server with Turbopack and with webpack (`app/page.tsx:6 (Home)` for a server component, `app/counter.tsx:7 (Counter)` for a client one), and tested in jsdom with an esbuild dev build, including a library component.
 
 ## Install
 
@@ -238,19 +240,19 @@ Or serve `node_modules/pinpoint-ui/dist/pinpoint.global.js` yourself. The tag lo
 
 **Use it.** Press **Alt+Shift+P** (⌥⇧P on a Mac), click the elements you mean, write a note under each and press **Copy**, or **Send** with the [MCP server](#send-to-claude-code-mcp). Esc leaves pin mode.
 
-**What works where.** Selector, DOM path, classes, computed styles, notes, token count and Send work on any page, with any framework or none. The `source:` line with the component's file and line needs a React development build; Vue and Svelte get it later (see the roadmap). Production builds never get a source line.
+**What works where.** Selector, DOM path, classes, computed styles, notes, token count and Send work on any page, with any framework or none. The `source:` line with the component's file and line needs a React development build; Vue and Svelte get it later (see the roadmap). Production builds never get a source line. The prompt calls the app a Tailwind one only when the page's styles come from Tailwind CSS (v3 or v4); otherwise it asks the agent to keep to the app's own way of styling. The `tailwind` option of `mountOverlay` says so yourself.
 
-**Before it is on npm**, `npm install github:SuleymanKilincc/pinpoint-ui` does not work: the built `dist/` folder is not in the repository. Build it from a clone and install the packed file:
+**From a clone** (to try a change before it is published): `npm install github:SuleymanKilincc/pinpoint-ui` does not work, since the built `dist/` folder is not in the repository. Build it and install the packed file:
 
 ```bash
 git clone https://github.com/SuleymanKilincc/pinpoint-ui
 cd pinpoint-ui
 npm install
 npm run build   # dist/ (ES modules) and dist/pinpoint.global.js (script tag)
-npm pack        # pinpoint-ui-0.1.3.tgz, the same file npm would publish
+npm pack        # pinpoint-ui-0.1.4.tgz, the same file npm would publish
 
 cd ../your-app
-npm install --save-dev ../pinpoint-ui/pinpoint-ui-0.1.3.tgz
+npm install --save-dev ../pinpoint-ui/pinpoint-ui-0.1.4.tgz
 ```
 
 Node 22.6 or newer is needed to build and test; the package itself runs in any modern browser.
@@ -284,10 +286,11 @@ console.log(prompt, estimateTokens(prompt))
 |---|---|
 | `mountOverlay(options)` | Adds the pin overlay to the page and returns a handle to toggle, read or send the prompt, clear or remove it. |
 | `snapshotPin(el, root, note, source?)` | Reads everything a prompt needs from a live element: tag, visible text, React source, selector, path, classes, computed styles. |
-| `buildPrompt(pins, language)` | One prompt for all pins, in English (`'en'`) or Turkish (`'tr'`). Empty string for no pins. |
+| `buildPrompt(pins, language, options?)` | One prompt for all pins, in English (`'en'`) or Turkish (`'tr'`). Empty string for no pins. `{ tailwind: true }` or `false` says whether the app uses Tailwind; left out, it is guessed from the pins' classes (`looksLikeTailwind`). |
+| `pageUsesTailwind(document)` | True when the page's styles come from Tailwind CSS v3 or v4, read from the variables and rules Tailwind leaves on the page. The overlay uses this. |
 | `uniqueSelector(el, root)` | The shortest selector that matches only `el` inside `root`: a unique id, or the element named by an attribute (`name`, `aria-label`, `data-testid`…) or its most telling class (`button.bg-indigo-600`, never a bare `button`), then ancestors with `:nth-of-type` and the outermost element's classes when needed. |
 | `domPath(el, root)` | A readable path such as `main.flex-1 > div.mb-6 > button.rounded-lg`, shortened with `…` past seven steps. |
-| `compactStyles(el)` / `formatStyles(entries)` | Computed styles without defaults: hex colours, shorthand margins and paddings, flex and grid only when they apply. |
+| `compactStyles(el)` / `formatStyles(entries)` | Computed styles without defaults: hex colours (also from the `lab()` and `oklch()` values browsers report for Tailwind v4), shorthand margins and paddings, flex and grid only when they apply. |
 | `sanitizeMarkup(html)` | Cleans untrusted markup before it is shown: removes scripts, frames, `on*` handlers and `javascript:` links, and returns nodes ready to import. |
 | `reactSource(el)` | Component name and source line from React's dev fields, without fetching anything. |
 | `resolveReactSource(el, fetchText?)` | The same, mapped through source maps; for React 19 dev servers. |
@@ -300,7 +303,7 @@ console.log(prompt, estimateTokens(prompt))
 
 ## Roadmap
 
-Next up: real-world testing in Vite and Next.js, the MCP server (in progress, see above), element screenshots, Vue and Svelte source lines, and a demo video. Details and reasons are in [ROADMAP.md](ROADMAP.md).
+Next up: daily use on real projects and in Firefox and Safari, Vue and Svelte source lines, and a demo video. The MCP server and element screenshots are built and tried in Chromium. Details and reasons are in [ROADMAP.md](ROADMAP.md).
 
 A live demo runs on the author's site at `/tools`.
 

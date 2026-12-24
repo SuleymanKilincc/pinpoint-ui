@@ -40,20 +40,22 @@ export function snapshotPin(el: Element, root: Element, note: string, source?: S
 
 const copy = {
   en: {
-    intro: (count: number, react: boolean) =>
-      `Edit ${count} UI element${count === 1 ? '' : 's'} in this ${react ? 'React' : 'HTML'} + Tailwind CSS ${react ? 'app' : 'page'}. Each block says where the element is and how it looks now.`,
+    intro: (count: number, react: boolean, tailwind: boolean) =>
+      `Edit ${count} UI element${count === 1 ? '' : 's'} in this ${react ? 'React' : 'HTML'}${tailwind ? ' + Tailwind CSS' : ''} ${react ? 'app' : 'page'}. Each block says where the element is and how it looks now.`,
     change: 'change',
     noNote: '(no note: ask before changing it)',
     sameAs: (n: number) => `same as [${n}]`,
-    rules: 'Change only these elements and keep everything else as it is. Prefer Tailwind utilities over inline styles. Reply with the edited markup or a minimal diff.',
+    rules: (tailwind: boolean) =>
+      `Change only these elements and keep everything else as it is. ${tailwind ? 'Prefer Tailwind utilities over inline styles.' : 'Keep to the way the app already styles things.'} Reply with the edited markup or a minimal diff.`,
   },
   tr: {
-    intro: (count: number, react: boolean) =>
-      `Bu ${react ? 'React + Tailwind CSS uygulamasında' : 'HTML + Tailwind CSS sayfasında'} ${count} arayüz öğesini düzenle. Her blok öğenin nerede olduğunu ve şu an nasıl göründüğünü söylüyor.`,
+    intro: (count: number, react: boolean, tailwind: boolean) =>
+      `Bu ${react ? 'React' : 'HTML'}${tailwind ? ' + Tailwind CSS' : ''} ${react ? 'uygulamasında' : 'sayfasında'} ${count} arayüz öğesini düzenle. Her blok öğenin nerede olduğunu ve şu an nasıl göründüğünü söylüyor.`,
     change: 'değişiklik',
     noNote: '(not yok: değiştirmeden önce sor)',
     sameAs: (n: number) => `[${n}] ile aynı`,
-    rules: 'Yalnızca bu öğeleri değiştir, geri kalan her şeyi olduğu gibi bırak. Satır içi stil yerine Tailwind sınıfları kullan. Düzenlenmiş kodu ya da en küçük farkı (diff) döndür.',
+    rules: (tailwind: boolean) =>
+      `Yalnızca bu öğeleri değiştir, geri kalan her şeyi olduğu gibi bırak. ${tailwind ? 'Satır içi stil yerine Tailwind sınıfları kullan.' : 'Uygulamanın mevcut stil yöntemine uy.'} Düzenlenmiş kodu ya da en küçük farkı (diff) döndür.`,
   },
 } satisfies Record<PromptLanguage, unknown>
 
@@ -82,10 +84,68 @@ function block(pin: PinSnapshot, index: number, earlier: PinSnapshot[], language
 
 const sourceLabel = (pin: PinSnapshot) => (pin.source?.file && !pin.source.compiled ? 'source' : 'component')
 
-export function buildPrompt(pins: PinSnapshot[], language: PromptLanguage): string {
+// Class names only Tailwind writes this way: a variant (`hover:`, `md:`), an arbitrary value
+// (`w-[42px]`), a colour step on a colour utility (`bg-indigo-600`), or one of its own scales
+// (`text-3xl`, `rounded-lg`, `font-semibold`)
+const TAILWIND_STRONG = /:|\[|^(?:bg|text|border|ring|outline|divide|fill|stroke|from|via|to|decoration|accent|caret|placeholder)-[a-z]+-(?:50|[1-9]00|950)(?:\/\d+)?$/
+const TAILWIND_CLASS = /^(?:text|rounded|blur|max-w)-(?:xs|sm|md|lg|[2-9]?xl|full|none)$|^font-(?:thin|light|normal|medium|semibold|bold|extrabold|black)$|^-?(?:px|py|pt|pb|pl|pr|mx|my|mt|mb|ml|mr|gap|space-[xy]|w|h|size)-(?:\d+(?:\.5)?|px|full|screen|auto)$|^(?:bg|text)-(?:white|black|transparent)$|^(?:min-h-screen|flex-1|items-center|justify-between|justify-center|inline-flex|antialiased|col-span-\d+|row-span-\d+)$/
+// Bootstrap's own classes, which Tailwind never has
+const BOOTSTRAP_CLASS = /^(?:btn|btn-[a-z-]+|col|col-(?:sm|md|lg|xl|xxl|\d+)(?:-\d+)?|row|container-fluid|d-[a-z-]+|navbar(?:-[a-z-]+)?|form-control|form-select|card-body|img-fluid|text-bg-[a-z]+|[wh]-(?:25|50|75|100))$/
+
+/**
+ * A guess from the pinned elements' classes alone, for when the page itself cannot be read
+ * (see pageUsesTailwind, which the overlay uses).
+ */
+export function looksLikeTailwind(pins: PinSnapshot[]): boolean {
+  const classes = pins.flatMap(pin => pin.classes.split(/\s+/).filter(Boolean))
+  if (classes.some(name => BOOTSTRAP_CLASS.test(name))) return false
+  if (classes.some(name => TAILWIND_STRONG.test(name))) return true
+  return classes.filter(name => TAILWIND_CLASS.test(name)).length >= 2
+}
+
+/**
+ * True when the page's styles come from Tailwind CSS. v4 puts its theme on the root
+ * (`--default-font-family`, `--spacing`, `--color-…`) and v3 gives every element `--tw-…`
+ * variables; the names count even when a value is empty, as `--default-font-family` is when the
+ * font it points at is not loaded. Otherwise the page's own style sheets are looked through for
+ * Tailwind's rules.
+ */
+export function pageUsesTailwind(doc: Document): boolean {
+  const view = doc.defaultView
+  if (!view) return false
+  const isTailwind = (name: string) => name === '--default-font-family' || name === '--default-mono-font-family' || name.startsWith('--tw-')
+  for (const el of [doc.documentElement, doc.body]) {
+    if (!el) continue
+    const style = view.getComputedStyle(el)
+    for (let i = 0; i < style.length; i++) if (isTailwind(style[i])) return true
+    if (style.getPropertyValue('--default-font-family').trim() || style.getPropertyValue('--tw-ring-offset-width').trim()) return true
+  }
+  for (const sheet of Array.from(doc.styleSheets)) {
+    let rules: CSSRuleList
+    try {
+      rules = sheet.cssRules
+    } catch {
+      // Another origin's sheet cannot be read
+      continue
+    }
+    for (let i = 0; i < Math.min(rules.length, 50); i++) {
+      const text = rules[i].cssText
+      if (text.includes('--tw-') || text.startsWith('@layer theme')) return true
+    }
+  }
+  return false
+}
+
+export interface PromptOptions {
+  /** Whether the app uses Tailwind CSS. Left out, it is guessed from the pinned elements' classes. */
+  tailwind?: boolean
+}
+
+export function buildPrompt(pins: PinSnapshot[], language: PromptLanguage, options: PromptOptions = {}): string {
   if (pins.length === 0) return ''
   const words = copy[language]
   const react = pins.some(pin => pin.source?.component || pin.source?.file)
+  const tailwind = options.tailwind ?? looksLikeTailwind(pins)
   const blocks = pins.map((pin, index) => block(pin, index, pins.slice(0, index), language))
-  return [words.intro(pins.length, react), ...blocks, words.rules].join('\n\n')
+  return [words.intro(pins.length, react, tailwind), ...blocks, words.rules(tailwind)].join('\n\n')
 }

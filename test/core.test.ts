@@ -5,6 +5,8 @@ import {
   buildPrompt,
   domPath,
   estimateTokens,
+  looksLikeTailwind,
+  pageUsesTailwind,
   sanitizeMarkup,
   savingsPercent,
   snapshotPin,
@@ -78,7 +80,50 @@ test('colours become short hex', () => {
   assert.equal(toHex('rgb(255 255 255)'), '#fff')
   assert.equal(toHex('rgba(0, 0, 0, 0.5)'), '#00000080')
   assert.equal(toHex('rgba(0, 0, 0, 0)'), 'transparent')
-  assert.equal(toHex('oklch(0.6 0.2 250)'), 'oklch(0.6 0.2 250)')
+  // Tailwind v4 colours as Chrome reports them: indigo-600 and blue-500 at half opacity
+  assert.equal(toHex('lab(38.4009 52.6132 -92.3857)'), '#4f39f6')
+  assert.equal(toHex('oklch(0.511 0.262 276.966)'), '#4f39f6')
+  assert.equal(toHex('oklch(62.3% 0.214 259.815 / 0.5)'), '#2b7fff80')
+  assert.equal(toHex('oklch(1 0 0)'), '#fff')
+  // Far outside sRGB, hex cannot write it: left as it is
+  assert.equal(toHex('oklch(0.7 0.4 150)'), 'oklch(0.7 0.4 150)')
+})
+
+test('the prompt says Tailwind only when the pinned classes read as Tailwind', () => {
+  const root = mount('<button class="counter">Count</button><a class="rounded-lg bg-indigo-600 px-3 py-2">Go</a><button class="btn btn-primary px-3">Save</button>')
+  const [plain, tailwind, bootstrap] = ['.counter', 'a', '.btn'].map(selector => snapshotPin(root.querySelector(selector)!, root, ''))
+  assert.equal(looksLikeTailwind([plain]), false)
+  assert.equal(looksLikeTailwind([tailwind]), true)
+  assert.equal(looksLikeTailwind([bootstrap]), false)
+  assert.match(buildPrompt([plain], 'en'), /^Edit 1 UI element in this HTML page\./)
+  assert.match(buildPrompt([plain], 'en'), /Keep to the way the app already styles things\./)
+  assert.match(buildPrompt([tailwind], 'en'), /^Edit 1 UI element in this HTML \+ Tailwind CSS page\./)
+  assert.match(buildPrompt([tailwind], 'en'), /Prefer Tailwind utilities over inline styles\./)
+  // The caller can say so when it knows
+  assert.match(buildPrompt([plain], 'en', { tailwind: true }), /\+ Tailwind CSS/)
+})
+
+test('the class guess: Tailwind grid classes count, Bootstrap utilities and look-alike names do not', () => {
+  const root = mount(`
+    <div class="col-span-2 bg-indigo-600">a</div>
+    <p class="bg-white text-white">b</p>
+    <div class="card shadow-sm p-3">c</div>
+    <img class="img-fluid w-100" alt="">
+    <span class="product-500">d</span>`)
+  const pins = [...root.children].map(el => snapshotPin(el, root, ''))
+  assert.deepEqual(pins.map(pin => looksLikeTailwind([pin])), [true, true, false, false, false])
+})
+
+test('the page says whether it uses Tailwind: v4 and v3 each leave a variable behind', () => {
+  const plain = mount('<p>Plain</p>')
+  assert.equal(pageUsesTailwind(plain.ownerDocument), false)
+  const style = plain.ownerDocument.createElement('style')
+  style.textContent = ':root { --default-font-family: ui-sans-serif }'
+  plain.ownerDocument.head.append(style)
+  assert.equal(pageUsesTailwind(plain.ownerDocument), true)
+  style.textContent = '*, ::before, ::after { --tw-ring-offset-width: 0px }'
+  assert.equal(pageUsesTailwind(plain.ownerDocument), true)
+  style.remove()
 })
 
 test('the prompt has one block per pin, with the note', () => {
