@@ -47,11 +47,6 @@ export interface ShotOptions extends CropOptions {
    * cannot show the page as it was before the overlay hid itself. Default: when shoot is called.
    */
   after?: number
-  /**
-   * When no frame newer than `after` comes within a second (the page did not change, so the
-   * browser sent none), a frame captured after this earlier time is still right.
-   */
-  orAfter?: number
 }
 
 export const DEFAULT_PADDING = 8
@@ -246,7 +241,7 @@ async function setUp(view: Window & typeof globalThis, stream: MediaStream, hand
   const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
   /** Waits until the video shows a frame captured after `after` */
-  async function frameAfter(after: number, orAfter: number | undefined): Promise<void> {
+  async function frameAfter(after: number): Promise<void> {
     const start = frames
     const deadline = now() + 1000
     while (now() < deadline) {
@@ -255,7 +250,7 @@ async function setUp(view: Window & typeof globalThis, stream: MediaStream, hand
       if (newest === undefined && now() > deadline - 800) return
       await sleep(16)
     }
-    if (newest !== undefined && newest < (orAfter ?? after)) {
+    if (newest !== undefined && newest < after) {
       throw new ScreenshotError('failed', 'The shared tab sent no picture taken after the overlay hid itself')
     }
   }
@@ -269,7 +264,7 @@ async function setUp(view: Window & typeof globalThis, stream: MediaStream, hand
       const after = options?.after ?? now()
       await nextPaint(view)
       await nextPaint(view)
-      await frameAfter(after, options?.orAfter)
+      await frameAfter(after)
       const viewport = { width: view.innerWidth, height: view.innerHeight }
       const frame = { width: video.videoWidth, height: video.videoHeight }
       // Another tab of a different size was shared, or the user switched tabs in the browser's

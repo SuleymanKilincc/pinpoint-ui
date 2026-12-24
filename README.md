@@ -26,7 +26,7 @@ claude mcp add --scope user pinpoint -- npx -y pinpoint-ui-mcp
 
 Version 0.1.4, early. What is and isn't proven yet:
 
-- **Tested:** 54 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
+- **Tested:** 56 tests on jsdom and Node, including a real React 19 render with source maps and the MCP server as a real process; the core runs live on the author's site.
 - **Tried in a real browser (Chromium 158, headless):** the overlay from npm on a Vite 8 dev server and a Next.js 16 dev server, with Turbopack and with webpack. The `source:` line gave the right file and line for client components, for Next.js server components and on Vite. Send reached the published `pinpoint-ui-mcp` and the pins read back over stdio the way Claude Code reads them; with Images on, each pin came back as a cropped picture without the overlay in it, also for a pin that had to be scrolled into view. With no server running, the button said *Not sent · copied*.
 - **Not tested yet:** Firefox and Safari, headed Chrome on Windows and macOS, and a real Claude Code session reading the pins (the test spoke the same MCP protocol over stdio).
 - **Token numbers** come from OpenAI tokenizers, since Claude's is not public (see [Measurements](#measurements)).
@@ -109,6 +109,7 @@ const overlay = mountOverlay({
   onCopy: prompt => console.log(prompt),
   agent: 'http://127.0.0.1:7337', // where Send posts pins (the MCP server); false hides the button
   screenshots: false,        // true: Send also attaches a screenshot of each pin (see below)
+  tailwind: true,            // left out: read from the page's styles
 })
 overlay.toggle()             // also: setActive, prompt(), send(), pinCount(), clear(), destroy()
 ```
@@ -163,7 +164,7 @@ So a button's picture costs less than its `styles:` line, while a big section co
 - Send only. Copy stays text, since a clipboard prompt cannot carry images.
 - Share **this tab**. In Chrome the page labels itself (Capture Handle), so another tab, a window or the screen is refused and the text goes alone (the button says *Sent · no images*). Firefox and Safari have no such label, so there pinpoint-ui can only check that the shared picture has this page's shape: choose this tab in the picker. The text also goes alone if you decline sharing, your browser has no `getDisplayMedia` (most mobile browsers), or the server refuses the images.
 - The server takes PNG, JPEG and WebP only (checked by their first bytes), at most 12 images of 512 KB each per send, and keeps images for the 5 newest sends. The overlay leaves out what would go past that and says so, rather than lose the text.
-- A tab share sends a new frame only when the page changes, so each shot waits (up to a second) for a frame Chrome captured after the overlay hid itself. If none comes, the text goes alone rather than a picture with the overlay's numbers in it. Tried in Chromium, where 20 sends in a row all carried clean pictures. Chrome is the target (it offers this tab first); Firefox and Safari let you pick the tab yourself and are not tried yet.
+- A tab share sends a new frame only when the page changes, so each shot waits (up to a second) for a frame Chrome captured after the overlay hid itself. If none comes, the text goes alone (*Sent · no images*) rather than a picture with the overlay's numbers in it. A pin that had to be scrolled into view waits for a frame taken after the scroll. In Chromium, 52 of 54 sends carried clean pictures and 2 went as text alone; none showed the numbers. Chrome is the target (it offers this tab first); Firefox and Safari let you pick the tab yourself and are not tried yet.
 
 **Safety.** The server listens on `127.0.0.1:7337` only. It takes pins only from pages served from your own machine (`localhost`, `127.0.0.1`, `[::1]`, `*.localhost`), checks the `Host` header against DNS rebinding, and lets no web page read or clear pins. So a website you visit cannot put text into your agent's context. To send from a dev server on your LAN address, list it: `PINPOINT_ALLOWED_ORIGINS=http://192.168.1.20:5173`.
 
@@ -239,7 +240,7 @@ Or serve `node_modules/pinpoint-ui/dist/pinpoint.global.js` yourself. The tag lo
 
 **Use it.** Press **Alt+Shift+P** (⌥⇧P on a Mac), click the elements you mean, write a note under each and press **Copy**, or **Send** with the [MCP server](#send-to-claude-code-mcp). Esc leaves pin mode.
 
-**What works where.** Selector, DOM path, classes, computed styles, notes, token count and Send work on any page, with any framework or none. The `source:` line with the component's file and line needs a React development build; Vue and Svelte get it later (see the roadmap). Production builds never get a source line. The prompt calls the app a Tailwind one only when the pinned elements' classes read as Tailwind utilities; otherwise it asks the agent to keep to the app's own way of styling.
+**What works where.** Selector, DOM path, classes, computed styles, notes, token count and Send work on any page, with any framework or none. The `source:` line with the component's file and line needs a React development build; Vue and Svelte get it later (see the roadmap). Production builds never get a source line. The prompt calls the app a Tailwind one only when the page's styles come from Tailwind CSS (v3 or v4); otherwise it asks the agent to keep to the app's own way of styling. The `tailwind` option of `mountOverlay` says so yourself.
 
 **From a clone** (to try a change before it is published): `npm install github:SuleymanKilincc/pinpoint-ui` does not work, since the built `dist/` folder is not in the repository. Build it and install the packed file:
 
@@ -286,6 +287,7 @@ console.log(prompt, estimateTokens(prompt))
 | `mountOverlay(options)` | Adds the pin overlay to the page and returns a handle to toggle, read or send the prompt, clear or remove it. |
 | `snapshotPin(el, root, note, source?)` | Reads everything a prompt needs from a live element: tag, visible text, React source, selector, path, classes, computed styles. |
 | `buildPrompt(pins, language, options?)` | One prompt for all pins, in English (`'en'`) or Turkish (`'tr'`). Empty string for no pins. `{ tailwind: true }` or `false` says whether the app uses Tailwind; left out, it is guessed from the pins' classes (`looksLikeTailwind`). |
+| `pageUsesTailwind(document)` | True when the page's styles come from Tailwind CSS v3 or v4, read from the variables and rules Tailwind leaves on the page. The overlay uses this. |
 | `uniqueSelector(el, root)` | The shortest selector that matches only `el` inside `root`: a unique id, or the element named by an attribute (`name`, `aria-label`, `data-testid`…) or its most telling class (`button.bg-indigo-600`, never a bare `button`), then ancestors with `:nth-of-type` and the outermost element's classes when needed. |
 | `domPath(el, root)` | A readable path such as `main.flex-1 > div.mb-6 > button.rounded-lg`, shortened with `…` past seven steps. |
 | `compactStyles(el)` / `formatStyles(entries)` | Computed styles without defaults: hex colours (also from the `lab()` and `oklch()` values browsers report for Tailwind v4), shorthand margins and paddings, flex and grid only when they apply. |

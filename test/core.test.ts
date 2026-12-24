@@ -6,6 +6,7 @@ import {
   domPath,
   estimateTokens,
   looksLikeTailwind,
+  pageUsesTailwind,
   sanitizeMarkup,
   savingsPercent,
   snapshotPin,
@@ -100,6 +101,29 @@ test('the prompt says Tailwind only when the pinned classes read as Tailwind', (
   assert.match(buildPrompt([tailwind], 'en'), /Prefer Tailwind utilities over inline styles\./)
   // The caller can say so when it knows
   assert.match(buildPrompt([plain], 'en', { tailwind: true }), /\+ Tailwind CSS/)
+})
+
+test('the class guess: Tailwind grid classes count, Bootstrap utilities and look-alike names do not', () => {
+  const root = mount(`
+    <div class="col-span-2 bg-indigo-600">a</div>
+    <p class="bg-white text-white">b</p>
+    <div class="card shadow-sm p-3">c</div>
+    <img class="img-fluid w-100" alt="">
+    <span class="product-500">d</span>`)
+  const pins = [...root.children].map(el => snapshotPin(el, root, ''))
+  assert.deepEqual(pins.map(pin => looksLikeTailwind([pin])), [true, true, false, false, false])
+})
+
+test('the page says whether it uses Tailwind: v4 and v3 each leave a variable behind', () => {
+  const plain = mount('<p>Plain</p>')
+  assert.equal(pageUsesTailwind(plain.ownerDocument), false)
+  const style = plain.ownerDocument.createElement('style')
+  style.textContent = ':root { --default-font-family: ui-sans-serif }'
+  plain.ownerDocument.head.append(style)
+  assert.equal(pageUsesTailwind(plain.ownerDocument), true)
+  style.textContent = '*, ::before, ::after { --tw-ring-offset-width: 0px }'
+  assert.equal(pageUsesTailwind(plain.ownerDocument), true)
+  style.remove()
 })
 
 test('the prompt has one block per pin, with the note', () => {

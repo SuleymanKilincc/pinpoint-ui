@@ -85,18 +85,55 @@ function block(pin: PinSnapshot, index: number, earlier: PinSnapshot[], language
 const sourceLabel = (pin: PinSnapshot) => (pin.source?.file && !pin.source.compiled ? 'source' : 'component')
 
 // Class names only Tailwind writes this way: a variant (`hover:`, `md:`), an arbitrary value
-// (`w-[42px]`), a colour step (`bg-indigo-600`), or one of its own scales (`text-3xl`, `rounded-lg`)
-const TAILWIND_CLASS = /:|\[|^-?[a-z]+(?:-[a-z]+)*-(?:50|[1-9]00|950)(?:\/\d+)?$|^(?:text|shadow|rounded|blur|max-w)-(?:xs|sm|md|lg|[2-9]?xl|full|none)$|^font-(?:thin|light|normal|medium|semibold|bold|extrabold|black)$|^-?(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|space-[xy]|w|h|size)-(?:\d+(?:\.5)?|px|full|screen|auto)$|^(?:min-h-screen|flex-1|items-center|justify-between|justify-center|inline-flex|antialiased)$/
-// Bootstrap writes some of the same shapes (`px-3`, `rounded`), plus classes Tailwind never has
-const BOOTSTRAP_CLASS = /^(?:btn|col|row|container-fluid|d-[a-z]|navbar|form-control|card-body|text-bg-)/
+// (`w-[42px]`), a colour step on a colour utility (`bg-indigo-600`), or one of its own scales
+// (`text-3xl`, `rounded-lg`, `font-semibold`)
+const TAILWIND_STRONG = /:|\[|^(?:bg|text|border|ring|outline|divide|fill|stroke|from|via|to|decoration|accent|caret|placeholder)-[a-z]+-(?:50|[1-9]00|950)(?:\/\d+)?$/
+const TAILWIND_CLASS = /^(?:text|rounded|blur|max-w)-(?:xs|sm|md|lg|[2-9]?xl|full|none)$|^font-(?:thin|light|normal|medium|semibold|bold|extrabold|black)$|^-?(?:px|py|pt|pb|pl|pr|mx|my|mt|mb|ml|mr|gap|space-[xy]|w|h|size)-(?:\d+(?:\.5)?|px|full|screen|auto)$|^(?:bg|text)-(?:white|black|transparent)$|^(?:min-h-screen|flex-1|items-center|justify-between|justify-center|inline-flex|antialiased|col-span-\d+|row-span-\d+)$/
+// Bootstrap's own classes, which Tailwind never has
+const BOOTSTRAP_CLASS = /^(?:btn|btn-[a-z-]+|col|col-(?:sm|md|lg|xl|xxl|\d+)(?:-\d+)?|row|container-fluid|d-[a-z-]+|navbar(?:-[a-z-]+)?|form-control|form-select|card-body|img-fluid|text-bg-[a-z]+|[wh]-(?:25|50|75|100))$/
 
-/** True when the pinned elements' classes read as Tailwind utilities */
+/**
+ * A guess from the pinned elements' classes alone, for when the page itself cannot be read
+ * (see pageUsesTailwind, which the overlay uses).
+ */
 export function looksLikeTailwind(pins: PinSnapshot[]): boolean {
   const classes = pins.flatMap(pin => pin.classes.split(/\s+/).filter(Boolean))
   if (classes.some(name => BOOTSTRAP_CLASS.test(name))) return false
-  // One variant, arbitrary value or colour step is enough; the other shapes need a second class
-  if (classes.some(name => /:|\[|-(?:50|[1-9]00|950)(?:\/\d+)?$/.test(name))) return true
+  if (classes.some(name => TAILWIND_STRONG.test(name))) return true
   return classes.filter(name => TAILWIND_CLASS.test(name)).length >= 2
+}
+
+/**
+ * True when the page's styles come from Tailwind CSS. v4 puts its theme on the root
+ * (`--default-font-family`, `--spacing`, `--color-…`) and v3 gives every element `--tw-…`
+ * variables; the names count even when a value is empty, as `--default-font-family` is when the
+ * font it points at is not loaded. Otherwise the page's own style sheets are looked through for
+ * Tailwind's rules.
+ */
+export function pageUsesTailwind(doc: Document): boolean {
+  const view = doc.defaultView
+  if (!view) return false
+  const isTailwind = (name: string) => name === '--default-font-family' || name === '--default-mono-font-family' || name.startsWith('--tw-')
+  for (const el of [doc.documentElement, doc.body]) {
+    if (!el) continue
+    const style = view.getComputedStyle(el)
+    for (let i = 0; i < style.length; i++) if (isTailwind(style[i])) return true
+    if (style.getPropertyValue('--default-font-family').trim() || style.getPropertyValue('--tw-ring-offset-width').trim()) return true
+  }
+  for (const sheet of Array.from(doc.styleSheets)) {
+    let rules: CSSRuleList
+    try {
+      rules = sheet.cssRules
+    } catch {
+      // Another origin's sheet cannot be read
+      continue
+    }
+    for (let i = 0; i < Math.min(rules.length, 50); i++) {
+      const text = rules[i].cssText
+      if (text.includes('--tw-') || text.startsWith('@layer theme')) return true
+    }
+  }
+  return false
 }
 
 export interface PromptOptions {

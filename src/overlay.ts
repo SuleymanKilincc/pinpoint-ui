@@ -2,7 +2,7 @@
 // should change, copy one prompt. It lives in its own shadow root so the app's CSS cannot reach
 // it and it never shows up in the app's markup, selectors or token counts.
 
-import { buildPrompt, snapshotPin, type PromptLanguage } from './prompt.ts'
+import { buildPrompt, pageUsesTailwind, snapshotPin, type PromptLanguage } from './prompt.ts'
 import { formatSource, type SourceInfo } from './source.ts'
 import { resolveReactSource, sameOriginFetch, type FetchText } from './sourcemap.ts'
 import { estimateTokens, savingsPercent } from './tokens.ts'
@@ -37,6 +37,8 @@ export interface OverlayOptions {
    * text). The browser asks once to share this tab. Off by default: images cost tokens.
    */
   screenshots?: boolean
+  /** Whether the app uses Tailwind CSS, which the prompt then names. Default: read from the page's styles */
+  tailwind?: boolean
 }
 
 export const DEFAULT_AGENT = 'http://127.0.0.1:7337'
@@ -446,16 +448,21 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
         let after = hidden
         const rect = target.getBoundingClientRect()
         if (rect.top < 0 || rect.left < 0 || rect.bottom > view.innerHeight || rect.right > view.innerWidth) {
+          const boxes: (Element | Window)[] = [view]
           for (let box = target.parentElement; box; box = box.parentElement) {
-            if (!scrolled.has(box) && (box.scrollTop || box.scrollLeft || box.scrollHeight > box.clientHeight || box.scrollWidth > box.clientWidth)) {
-              scrolled.set(box, [box.scrollLeft, box.scrollTop])
+            if (box.scrollTop || box.scrollLeft || box.scrollHeight > box.clientHeight || box.scrollWidth > box.clientWidth) {
+              boxes.push(box)
+              if (!scrolled.has(box)) scrolled.set(box, [box.scrollLeft, box.scrollTop])
             }
           }
+          const where = () => boxes.map(box => (box === view ? `${view.scrollX},${view.scrollY}` : `${(box as Element).scrollLeft},${(box as Element).scrollTop}`)).join(';')
+          const before = where()
           target.scrollIntoView?.({ block: 'center', inline: 'center' })
-          // The frame must show the page after the scroll, unless nothing could scroll
-          after = now()
+          // A frame from before the scroll would be cropped at the pin's new place: only one
+          // captured after the scroll will do. When nothing moved, the earlier frames are right.
+          if (where() !== before) after = now()
         }
-        const image = await current.shoot(target, index + 1, { after, orAfter: hidden })
+        const image = await current.shoot(target, index + 1, { after })
         stillOn()
         if (image) images.push(image)
       }
@@ -512,7 +519,7 @@ export function mountOverlay(options: OverlayOptions = {}): OverlayHandle {
   function promptNow(): string {
     // Read the elements again now: styles change (hover, state) after a pin is made
     const snapshots = present().map(pin => snapshotPin(pin.el, root, pin.note, options.reactSource === false ? null : pin.source))
-    return buildPrompt(snapshots, language)
+    return buildPrompt(snapshots, language, { tailwind: options.tailwind ?? pageUsesTailwind(doc) })
   }
 
   let baselineTokens = 0
